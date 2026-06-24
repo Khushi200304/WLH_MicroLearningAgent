@@ -73,6 +73,7 @@ class EmailGenerationAgent(BaseAgent):
             total_days=lesson.get("total_days", self.settings.max_learning_days),
             title=lesson.get("title", ""),
             content=email_content,
+            has_real_resources=bool(lesson.get("real_resources")),
         )
         if errors:
             raise ValueError(
@@ -125,6 +126,7 @@ class EmailGenerationAgent(BaseAgent):
         total_days: int,
         title: str,
         content: str,
+        has_real_resources: bool = True,
     ) -> list[str]:
         """
         Generic post-generation checks that apply to any transcript topic.
@@ -162,18 +164,19 @@ class EmailGenerationAgent(BaseAgent):
 
         # 4. Further Reading must not tell the user to search Google/Wikipedia
         #    (only flag when real_resources were available — checked via URL presence)
-        further_match = re.search(
-            r"Further Reading\s*\n(.*?)(?:\n\n|\Z)",
-            content,
-            re.DOTALL,
-        )
-        if further_match:
-            further_body = further_match.group(1).lower()
-            if re.search(r"search for|google|wikipedia", further_body):
-                errors.append(
-                    "Further Reading instructs user to search instead of "
-                    "providing a real URL."
-                )
+        if has_real_resources:
+            further_match = re.search(
+                r"Further Reading\s*\n(.*?)(?:\n\n|\Z)",
+                content,
+                re.DOTALL,
+            )
+            if further_match:
+                further_body = further_match.group(1).lower()
+                if re.search(r"search for|google|wikipedia", further_body):
+                    errors.append(
+                        "Further Reading instructs user to search instead of "
+                        "providing a real URL."
+                    )
 
         # 5. Title keywords must appear in the body
         #    Strips common filler words and checks at least one key term is present

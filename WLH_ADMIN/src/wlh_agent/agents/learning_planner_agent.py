@@ -77,10 +77,29 @@ class LearningPlannerAgent(BaseAgent):
         track_index: int,
         global_day_start: int,
     ) -> dict:
-        response = await self.run_prompt(
-            self._build_single_topic_prompt(topic, focus_areas, track_index)
-        )
-        result = loads_model_json(response.text)
+        last_exc: Exception | None = None
+        result = None
+
+        for attempt in range(1, 4):
+            response = await self.run_prompt(
+                self._build_single_topic_prompt(topic, focus_areas, track_index)
+            )
+            try:
+                result = loads_model_json(response.text)
+                break
+            except ValueError as exc:
+                last_exc = exc
+                logger.warning(
+                    "JSON parse failed on attempt %d for topic '%s': %s",
+                    attempt,
+                    topic.get("main_topic", ""),
+                    exc,
+                )
+                if attempt == 3:
+                    raise ValueError(
+                        f"learning_planner_agent could not produce valid JSON "
+                        f"for topic '{topic.get('main_topic', '')}' after 3 attempts"
+                    ) from last_exc
 
         lessons = ensure_list_of_dicts(
             result.get("daily_lessons", []),

@@ -1,6 +1,14 @@
 import { useEffect, useState } from 'react';
 import { getAdminSessions, getEmails, sendGenericEmails, scheduleEmails, getScheduledEmails, deleteScheduledEmail } from '../../api';
 
+const ALL_DAYS_SHORT = ['mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun'];
+const ALL_DAYS_FULL = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'];
+
+function getDynamicDaysText(count) {
+  if (!count) return 'Monday through Thursday';
+  if (count === 1) return 'Monday';
+  return `Monday through ${ALL_DAYS_FULL[Math.min(count, 7) - 1]}`;
+}
 
 export default function AdminSendGeneric() {
   const [sessions, setSessions] = useState([]);
@@ -79,7 +87,9 @@ export default function AdminSendGeneric() {
     setScheduleLoading(true);
     setScheduleResult(null);
     try {
-      await scheduleEmails(selectedId, null, 'mon,tue,wed,thu', scheduleTime);
+      const daysCount = dayOptions.length || 4;
+      const daysStr = ALL_DAYS_SHORT.slice(0, Math.min(daysCount, 7)).join(',');
+      await scheduleEmails(selectedId, null, daysStr, scheduleTime);
       setScheduleResult({ success: true, message: 'Email schedule created successfully!' });
       loadSchedules();
     } catch (err) {
@@ -100,10 +110,9 @@ export default function AdminSendGeneric() {
 
   const formatDays = (daysStr) => {
     if (!daysStr) return '';
-    const dayMap = { mon: 'Mon', tue: 'Tue', wed: 'Wed', thu: 'Thu' };
+    const dayMap = { mon: 'Mon', tue: 'Tue', wed: 'Wed', thu: 'Thu', fri: 'Fri', sat: 'Sat', sun: 'Sun' };
     const activeDays = daysStr.split(',').map(d => d.trim());
-    const order = ['mon', 'tue', 'wed', 'thu'];
-    return order.filter(d => activeDays.includes(d)).map(d => dayMap[d]).join(', ');
+    return ALL_DAYS_SHORT.filter(d => activeDays.includes(d)).map(d => dayMap[d]).join(', ');
   };
 
   const sendButtonLabel = loading
@@ -301,7 +310,7 @@ export default function AdminSendGeneric() {
               <div className="alert alert-info">
                 <strong>How scheduling works</strong>
                 <ul style={{ margin: '8px 0 0', paddingLeft: 18 }}>
-                  <li>Emails are automatically distributed sequentially across Monday through Thursday</li>
+                  <li>Emails are automatically distributed sequentially across {getDynamicDaysText(dayOptions.length)}</li>
                   <li>Recipients are loaded from <code>recipients.json</code></li>
                   <li>Timezone: <strong>Asia/Kolkata (IST)</strong></li>
                 </ul>

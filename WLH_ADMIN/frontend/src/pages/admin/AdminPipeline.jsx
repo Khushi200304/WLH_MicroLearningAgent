@@ -29,7 +29,7 @@ export default function AdminPipeline() {
 
   const [stage, setStage] = useState('initial');
   const [extractedTopics, setExtractedTopics] = useState([]);
-  const [selectedTopicIndices, setSelectedTopicIndices] = useState(new Set());
+  const [selectedTopicIndex, setSelectedTopicIndex] = useState(null);
   const [loadingSession, setLoadingSession] = useState(false);
 
   const logRef = useRef(null);
@@ -38,11 +38,11 @@ export default function AdminPipeline() {
     const topics = Array.isArray(state?.extracted_topics) ? state.extracted_topics : [];
     if (topics.length > 0) {
       setExtractedTopics(topics);
-      setSelectedTopicIndices(new Set(topics.map((_, i) => i)));
+      setSelectedTopicIndex(0);
       setStage(state?.has_emails ? 'done' : 'extracted');
     } else {
       setExtractedTopics([]);
-      setSelectedTopicIndices(new Set());
+      setSelectedTopicIndex(null);
       setStage('initial');
     }
   };
@@ -79,30 +79,13 @@ export default function AdminPipeline() {
     if (logRef.current) logRef.current.scrollTop = logRef.current.scrollHeight;
   }, [logs]);
 
-  const toggleTopic = (index) => {
-    setSelectedTopicIndices((prev) => {
-      const next = new Set(prev);
-      if (next.has(index)) next.delete(index);
-      else next.add(index);
-      return next;
-    });
-  };
-
-  const selectAllTopics = () => {
-    setSelectedTopicIndices(new Set(extractedTopics.map((_, i) => i)));
-  };
-
-  const clearTopicSelection = () => {
-    setSelectedTopicIndices(new Set());
-  };
-
   const handleExtract = () => {
     if (!selectedId) return;
     setLogs([]);
     setStage('extracting');
     setRunning(true);
     setExtractedTopics([]);
-    setSelectedTopicIndices(new Set());
+    setSelectedTopicIndex(null);
 
     extractAdminTopics(
       selectedId,
@@ -119,7 +102,7 @@ export default function AdminPipeline() {
       (topics) => {
         const list = Array.isArray(topics) ? topics : [];
         setExtractedTopics(list);
-        setSelectedTopicIndices(new Set(list.map((_, i) => i)));
+        setSelectedTopicIndex(list.length > 0 ? 0 : null);
         setStage('extracted');
         setRunning(false);
       }
@@ -127,13 +110,11 @@ export default function AdminPipeline() {
   };
 
   const handleGenerate = () => {
-    if (!selectedId || selectedTopicIndices.size === 0) return;
+    if (!selectedId || selectedTopicIndex === null) return;
     setRunning(true);
     setStage('running_plan');
 
-    const topicsToSend = [...selectedTopicIndices]
-      .sort((a, b) => a - b)
-      .map((i) => extractedTopics[i]);
+    const topicsToSend = [extractedTopics[selectedTopicIndex]];
 
     generateAdminPlan(
       selectedId,
@@ -156,7 +137,7 @@ export default function AdminPipeline() {
       <div className="page-header">
         <div>
           <h2>Run Pipeline</h2>
-          <p className="page-subtitle">Extract topics, select one or more sessions, then generate the learning plan and emails</p>
+          <p className="page-subtitle">Extract topics, select a single session, then generate the learning plan and emails</p>
         </div>
         {running && <span className="badge badge-yellow">Running…</span>}
       </div>
@@ -188,24 +169,18 @@ export default function AdminPipeline() {
           {showTopicPicker && (
             <div style={{ marginTop: '20px' }}>
               <div className="flex gap-12" style={{ alignItems: 'center', marginBottom: '12px' }}>
-                <h3 style={{ margin: 0 }}>Step 2: Select topic(s) for the plan</h3>
+                <h3 style={{ margin: 0 }}>Step 2: Select a topic for the plan</h3>
                 {stage === 'done' && (
                   <span className="badge badge-green">Emails already generated — re-run to replace</span>
                 )}
-                <button type="button" className="btn btn-ghost btn-sm" onClick={selectAllTopics} disabled={running}>
-                  Select all
-                </button>
-                <button type="button" className="btn btn-ghost btn-sm" onClick={clearTopicSelection} disabled={running}>
-                  Clear
-                </button>
                 <span className="text-sm text-muted">
-                  {selectedTopicIndices.size} of {extractedTopics.length} selected
+                  {selectedTopicIndex !== null ? '1' : '0'} of {extractedTopics.length} selected
                 </span>
               </div>
 
               <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
                 {extractedTopics.map((topic, i) => {
-                  const selected = selectedTopicIndices.has(i);
+                  const selected = selectedTopicIndex === i;
                   return (
                     <label
                       key={`${topic.file_name || i}-${i}`}
@@ -220,10 +195,11 @@ export default function AdminPipeline() {
                     >
                       <div style={{ display: 'flex', gap: '10px', alignItems: 'flex-start' }}>
                         <input
-                          type="checkbox"
+                          type="radio"
+                          name="topicSelection"
                           checked={selected}
                           disabled={running}
-                          onChange={() => toggleTopic(i)}
+                          onChange={() => setSelectedTopicIndex(i)}
                           style={{ marginTop: '4px' }}
                         />
                         <div>
@@ -248,12 +224,12 @@ export default function AdminPipeline() {
                 <button
                   className="btn btn-primary btn-lg"
                   onClick={handleGenerate}
-                  disabled={running || selectedTopicIndices.size === 0}
+                  disabled={running || selectedTopicIndex === null}
                 >
-                  {running ? 'Generating Plan & Emails…' : `Step 3: Generate Plan (${selectedTopicIndices.size} topic${selectedTopicIndices.size === 1 ? '' : 's'})`}
+                  {running ? 'Generating Plan & Emails…' : 'Step 3: Generate Plan (1 topic)'}
                 </button>
                 {!running && (
-                  <button className="btn btn-ghost" onClick={() => { setStage('initial'); setExtractedTopics([]); setSelectedTopicIndices(new Set()); }}>
+                  <button className="btn btn-ghost" onClick={() => { setStage('initial'); setExtractedTopics([]); setSelectedTopicIndex(null); }}>
                     Re-extract topics
                   </button>
                 )}
