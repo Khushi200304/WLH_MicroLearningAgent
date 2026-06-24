@@ -14,73 +14,23 @@ from wlh_agent.schemas import (
 logger = logging.getLogger("wlh_agent.learning_planner_agent")
 
 
-def speaker_assignments(
-    extracted_topics: list[ExtractedTopic],
-    total_days: int,
-) -> dict:
-    """
-    Build dynamic speaker→day mapping for N transcripts and fixed total_days.
-
-    - Days 1..min(N, total_days): one transcript (speaker) each, in upload order.
-    - Days min(N, total_days)+1 .. total_days: synthesis / overflow days.
-    - When N > total_days: subtopics from transcripts total_days+1..N go to overflow.
-    """
-    n = len(extracted_topics)
-    speaker_day_count = min(n, total_days)
-    synthesis_days = list(range(speaker_day_count + 1, total_days + 1))
-
-    assignments: list[dict] = []
-    for i in range(speaker_day_count):
-        topic = extracted_topics[i]
-        assignments.append({
-            "day": i + 1,
-            "transcript_index": i + 1,
-            "file_name": topic.get("file_name", ""),
-            "speaker_name": topic.get("speaker_name", ""),
-            "presentation_title": topic.get("presentation_title", ""),
-            "main_topic": topic.get("main_topic", ""),
-        })
-
-    overflow_subtopics: list[dict] = []
-    for topic in extracted_topics[speaker_day_count:]:
-        for sub in topic.get("key_subtopics", []) or []:
-            if not isinstance(sub, dict):
-                continue
-            overflow_subtopics.append({
-                "from_speaker": topic.get("speaker_name", ""),
-                "from_file": topic.get("file_name", ""),
-                "title": sub.get("title", ""),
-                "description": sub.get("description", ""),
-            })
-
-    return {
-        "num_transcripts": n,
-        "total_days": total_days,
-        "speaker_day_count": speaker_day_count,
-        "synthesis_day_count": len(synthesis_days),
-        "speaker_assignments": assignments,
-        "synthesis_days": synthesis_days,
-        "overflow_subtopics": overflow_subtopics,
-    }
-
-
 class LearningPlannerAgent(BaseAgent):
     name = "learning_planner_agent"
     description = (
-        "Creates a multi-day WLH micro-learning plan from extracted topics "
-        "with one speaker per day when transcripts are available."
+        "Creates independent multi-day micro-learning tracks — one per selected topic."
     )
 
     instructions = (
         "You are a micro-learning instructional design agent. "
-        "Map each WLH transcript to its own learning day when possible. "
-        "Use synthesis days for connecting threads and covering overflow subtopics. "
-        "Return only valid JSON."
+        "Each selected topic becomes its own continuous curriculum (3–5 days). "
+        "Choose the day count based on content depth. "
+        "Never blend content from different topics. Return only valid JSON."
     )
 
     def __init__(self, settings: Settings):
         super().__init__(settings)
-        self.total_days = settings.total_learning_days
+        self.min_days = settings.min_learning_days
+        self.max_days = settings.max_learning_days
 
     async def generate(
         self,
@@ -90,54 +40,120 @@ class LearningPlannerAgent(BaseAgent):
         if not extracted_topics:
             raise ValueError("No extracted topics provided.")
 
-        plan_context = speaker_assignments(extracted_topics, self.total_days)
+        topic_tracks: list[dict] = []
+        all_lessons: list[dict] = []
+        global_day = 1
 
+        for track_index, topic in enumerate(extracted_topics, start=1):
+            track = await self._generate_topic_track(
+                topic=topic,
+                focus_areas=focus_areas,
+                track_index=track_index,
+                global_day_start=global_day,
+            )
+            topic_tracks.append(track)
+            all_lessons.extend(track["daily_lessons"])
+            global_day += track["track_days"]
+
+        themes = [t.get("main_topic", "") for t in extracted_topics if t.get("main_topic")]
+        result: LearningPlan = {
+            "theme": " | ".join(themes) if themes else "",
+            "selected_learning_topic": (
+                extracted_topics[0].get("main_topic", "") if len(extracted_topics) == 1 else ""
+            ),
+            "topic_tracks": topic_tracks,
+            "daily_lessons": all_lessons,
+            "min_learning_days": self.min_days,
+            "max_learning_days": self.max_days,
+            "track_count": len(extracted_topics),
+            "total_lessons": len(all_lessons),
+        }
+        return result
+
+    async def _generate_topic_track(
+        self,
+        topic: ExtractedTopic,
+        focus_areas: list[str],
+        track_index: int,
+        global_day_start: int,
+    ) -> dict:
         response = await self.run_prompt(
-            self._build_prompt(extracted_topics, focus_areas, plan_context)
+            self._build_single_topic_prompt(topic, focus_areas, track_index)
         )
-
         result = loads_model_json(response.text)
 
         lessons = ensure_list_of_dicts(
             result.get("daily_lessons", []),
             "daily_lessons",
         )
+        track_days = int(result.get("track_days", len(lessons)))
 
-        if len(lessons) != self.total_days:
+        if not (self.min_days <= len(lessons) <= self.max_days):
             raise ValueError(
-                f"Expected {self.total_days} daily lessons, got {len(lessons)}."
+                f"Topic '{topic.get('main_topic', '')}': expected "
+                f"{self.min_days}–{self.max_days} daily lessons, got {len(lessons)}."
             )
+        if track_days != len(lessons):
+            logger.warning(
+                "Topic '%s': track_days=%d but daily_lessons has %d items; using lesson count",
+                topic.get("main_topic", ""),
+                track_days,
+                len(lessons),
+            )
+            track_days = len(lessons)
 
-        lessons = self._normalise_lessons(lessons, plan_context, extracted_topics)
+        lessons = self._normalise_track_lessons(
+            lessons=lessons,
+            topic=topic,
+            track_index=track_index,
+            global_day_start=global_day_start,
+            track_days=track_days,
+        )
         self._warn_if_lessons_weak(lessons)
 
-        result.setdefault("theme", "")
-        result.setdefault(
-            "selected_learning_topic",
-            extracted_topics[0].get("main_topic", "") if extracted_topics else "",
-        )
-        result["daily_lessons"] = lessons
-        result["total_days"] = self.total_days
-        result["speaker_day_count"] = plan_context["speaker_day_count"]
+        return {
+            "track_index": track_index,
+            "track_days": track_days,
+            "track_days_rationale": result.get("track_days_rationale", ""),
+            "main_topic": topic.get("main_topic", ""),
+            "speaker_name": topic.get("speaker_name", ""),
+            "presentation_title": topic.get("presentation_title", ""),
+            "file_name": topic.get("file_name", ""),
+            "daily_lessons": lessons,
+        }
 
-        return result
-
-    def _normalise_lessons(
+    def _normalise_track_lessons(
         self,
         lessons: list[dict],
-        plan_context: dict,
-        extracted_topics: list[ExtractedTopic],
+        topic: ExtractedTopic,
+        track_index: int,
+        global_day_start: int,
+        track_days: int,
     ) -> list[dict]:
-        speaker_day_count = plan_context["speaker_day_count"]
+        main_topic = topic.get("main_topic", "")
+        previous_titles: list[str] = []
 
-        for lesson in lessons:
-            day = int(lesson.get("day", 0))
+        for offset, lesson in enumerate(lessons):
+            topic_day = offset + 1
+            global_day = global_day_start + offset
+
+            lesson["day"] = global_day
+            lesson["topic_day"] = topic_day
+            lesson["track_index"] = track_index
+            lesson["track_topic"] = main_topic
+            lesson["total_days"] = track_days
+            lesson["is_final_day"] = topic_day == track_days
+            lesson["is_speaker_day"] = True
+            lesson["speaker_name"] = topic.get("speaker_name", "")
+            lesson["source_file_name"] = topic.get("file_name", "")
+            lesson["source_transcript_index"] = track_index
+            lesson["previous_day_titles"] = list(previous_titles)
+
             topics = lesson.get("topics")
-
             if not isinstance(topics, list):
                 lesson["topics"] = [
                     {
-                        "topic": lesson.get("title", ""),
+                        "topic": lesson.get("title", main_topic),
                         "subtopics": [],
                         "key_takeaway": lesson.get("description", ""),
                     }
@@ -147,15 +163,7 @@ class LearningPlannerAgent(BaseAgent):
                     if not isinstance(topic_entry.get("subtopics"), list):
                         topic_entry["subtopics"] = []
 
-            lesson["total_days"] = self.total_days
-            lesson["is_final_day"] = day == self.total_days
-            lesson["is_speaker_day"] = day <= speaker_day_count
-
-            if day <= speaker_day_count and day - 1 < len(extracted_topics):
-                source = extracted_topics[day - 1]
-                lesson["speaker_name"] = source.get("speaker_name", "")
-                lesson["source_file_name"] = source.get("file_name", "")
-                lesson["source_transcript_index"] = day
+            previous_titles.append(lesson.get("title", ""))
 
         return lessons
 
@@ -164,7 +172,7 @@ class LearningPlannerAgent(BaseAgent):
         seen_descriptions: list[set[str]] = []
 
         for lesson in lessons:
-            day = lesson.get("day", "?")
+            day = lesson.get("topic_day", lesson.get("day", "?"))
 
             if not lesson.get("title", "").strip():
                 logger.warning("Day %s: empty title from learning planner", day)
@@ -176,104 +184,87 @@ class LearningPlannerAgent(BaseAgent):
                 overlap = len(desc_words & prev) / max(len(desc_words), 1)
                 if overlap > 0.70:
                     logger.warning(
-                        "Day %s: description overlaps heavily with another day",
+                        "Day %s: description overlaps heavily with another day in track",
                         day,
                     )
             seen_descriptions.append(desc_words)
 
-    def _build_prompt(
+    def _build_single_topic_prompt(
         self,
-        extracted_topics: list[ExtractedTopic],
+        topic: ExtractedTopic,
         focus_areas: list[str],
-        plan_context: dict,
+        track_index: int,
     ) -> str:
-        n = plan_context["num_transcripts"]
-        total = plan_context["total_days"]
-        speaker_days = plan_context["speaker_day_count"]
-        synthesis = plan_context["synthesis_days"]
-        overflow = plan_context["overflow_subtopics"]
+        min_d = self.min_days
+        max_d = self.max_days
+        main_topic = topic.get("main_topic", "")
+        subtopics = topic.get("key_subtopics", []) or []
+        subtopic_count = len(subtopics)
+        summary = topic.get("five_line_summary", "") or ""
 
-        speaker_rules = []
-        for item in plan_context["speaker_assignments"]:
-            speaker_rules.append(
-                f"- Day {item['day']} MUST be anchored on Transcript {item['transcript_index']} "
-                f"({item['speaker_name']} — {item['presentation_title'] or item['main_topic']}). "
-                f"Cover that speaker's main_topic and ALL key_subtopics from that transcript. "
-                f"Do not blend in the next speaker's primary topic."
+        subtopic_block = ""
+        if subtopics:
+            subtopic_block = (
+                "\nKey subtopics to distribute across the track (do not dump all on Day 1):\n"
+                + json.dumps(subtopics, indent=2, ensure_ascii=False)
             )
-
-        synthesis_rules = []
-        if synthesis:
-            synthesis_rules.append(
-                f"- Days {synthesis[0]}–{synthesis[-1]} are SYNTHESIS days (no new standalone speaker)."
-            )
-            synthesis_rules.append(
-                "- Synthesis days must connect concepts from earlier speaker days and cover "
-                "subtopics that did not get their own speaker day."
-            )
-            if n < total:
-                synthesis_rules.append(
-                    f"- Only {n} transcript(s) were provided; use synthesis days to deepen "
-                    "and connect material rather than repeating Day 1 verbatim."
-                )
-            synthesis_rules.append(
-                f"- Day {total} is the CAPSTONE: show how all threads work together."
-            )
-
-        overflow_block = ""
-        if overflow:
-            overflow_block = (
-                "\nOverflow subtopics (from extra transcripts — must appear across "
-                f"synthesis days {synthesis or [total]}):\n"
-                + json.dumps(overflow, indent=2, ensure_ascii=False)
-            )
-
-        day_templates = ",\n    ".join(
-            f'{{ "day": {d}, "title": "", "description": "", "activity": "", "topics": [] }}'
-            for d in range(1, total + 1)
-        )
 
         return f"""
-Create a {total}-day micro-learning path from these extracted WLH topics.
+Create a micro-learning track for ONE topic only (Track {track_index}).
 
-NUM TRANSCRIPTS (speakers/sessions): {n}
-SPEAKER DAYS (locked): Days 1–{speaker_days} (one transcript per day, in order)
-SYNTHESIS DAYS: {synthesis or "none — every day is a speaker day"}
-TOTAL LESSONS REQUIRED: exactly {total}
+TOPIC (sole source — do not reference any other session or speaker):
+{json.dumps(topic, indent=2, ensure_ascii=False)}
+{subtopic_block}
 
 Focus Areas:
 {json.dumps(focus_areas, indent=2, ensure_ascii=False)}
 
-Extracted Topics (index = transcript order):
-{json.dumps(extracted_topics, indent=2, ensure_ascii=False)}
+STEP 1 — Decide track length (mandatory):
+Choose track_days as an integer between {min_d} and {max_d} based on content richness:
+- {min_d} days: focused topic with few subtopics or a single clear narrative arc
+- 4 days: moderate depth — several subtopics that benefit from staged progression
+- {max_d} days: rich topic with many subtopics, dense transcript, or concepts needing hands-on buildup
 
-Speaker-to-day mapping (MANDATORY):
-{chr(10).join(speaker_rules) if speaker_rules else "- No speaker-only days; synthesize across all transcripts."}
+Signals for this topic:
+- key_subtopics count: {subtopic_count}
+- five_line_summary length: {len(summary)} chars
 
-Synthesis rules:
-{chr(10).join(synthesis_rules) if synthesis_rules else "- All days map to speakers; no synthesis days."}
-{overflow_block}
+Set track_days_rationale to 1–2 sentences explaining your choice.
+
+STEP 2 — Build exactly track_days lessons with continuous progression:
+- Day 1: Introduce the topic and establish foundations (learner is new to this topic).
+- Middle days: Each builds on the previous day; no repeated intros; deeper concepts,
+  examples, or applications within this topic only.
+- Final day: Capstone — advanced topics, best practices, or hands-on synthesis for THIS topic.
+
+ISOLATION RULES (mandatory):
+- This track covers ONLY: "{main_topic}"
+- Never mention, compare, or blend content from other WLH sessions or topics.
+- Each day is a chapter in a single course — not a standalone article.
 
 Planning rules:
-- Stay grounded in extracted topics. Do not invent concepts.
+- Stay grounded in this topic's transcript content. Do not invent unrelated concepts.
 - If focus areas are provided, every lesson must reflect at least one.
 - Each day needs a structured "topics" array with at least one topic and 2+ subtopics.
 - Activities must be specific (commands, files, configs, or numbered steps), 20+ words.
-- Do not repeat the same description across days (>50% overlap).
-- Speaker days: depth on THAT speaker only. Synthesis days: connect + overflow.
+- Spread key_subtopics across days with natural progression — not all on Day 1.
+- daily_lessons must contain EXACTLY track_days items with day numbers 1..track_days.
 
-Return this exact JSON shape:
+Return ONLY valid JSON in this shape (daily_lessons length must equal track_days):
 
 {{
-  "theme": "",
-  "selected_learning_topic": "",
+  "track_days": <integer {min_d}-{max_d}>,
+  "track_days_rationale": "",
+  "theme": "{main_topic}",
+  "selected_learning_topic": "{main_topic}",
   "daily_lessons": [
-    {day_templates}
+    {{ "day": 1, "title": "", "description": "", "activity": "", "topics": [] }}
   ]
 }}
 
 Before returning, verify:
-- Exactly {total} lessons with day 1..{total}
-- Days 1–{speaker_days} each match their assigned transcript
-- Day {total} is a capstone when synthesis days exist
+- track_days is between {min_d} and {max_d}
+- len(daily_lessons) == track_days
+- All content belongs to "{main_topic}" only
+- Final day is a capstone, not a re-introduction
 """

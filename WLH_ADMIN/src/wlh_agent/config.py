@@ -28,7 +28,8 @@ class Settings:
     max_transcript_chunk: int
     web_relevance_min_score: float
     deep_content_max_words: int
-    total_learning_days: int
+    min_learning_days: int
+    max_learning_days: int
     log_level: str
     smtp_host: str
     smtp_port: int
@@ -91,7 +92,8 @@ def load_settings(env_file: Path | None = None) -> Settings:
         max_transcript_chunk=int(os.getenv("MAX_TRANSCRIPT_CHUNK", "3000")),
         web_relevance_min_score=float(os.getenv("WEB_RELEVANCE_MIN_SCORE", "0.15")),
         deep_content_max_words=int(os.getenv("DEEP_CONTENT_MAX_WORDS", "180")),
-        total_learning_days=int(os.getenv("TOTAL_LEARNING_DAYS", "4")),
+        min_learning_days=int(os.getenv("MIN_LEARNING_DAYS", "3")),
+        max_learning_days=int(os.getenv("MAX_LEARNING_DAYS", "5")),
         log_level=os.getenv("LOG_LEVEL", "INFO"),
         smtp_host=os.getenv("SMTP_HOST", ""),
         smtp_port=int(os.getenv("SMTP_PORT", "587")),

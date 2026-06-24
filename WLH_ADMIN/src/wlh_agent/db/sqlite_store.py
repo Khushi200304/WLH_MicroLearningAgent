@@ -105,6 +105,18 @@ class SQLiteStore:
                 connection.execute(
                     "ALTER TABLE generated_emails ADD COLUMN subject TEXT NOT NULL DEFAULT ''"
                 )
+            if "topic_day" not in existing:
+                connection.execute(
+                    "ALTER TABLE generated_emails ADD COLUMN topic_day INTEGER"
+                )
+            if "track_index" not in existing:
+                connection.execute(
+                    "ALTER TABLE generated_emails ADD COLUMN track_index INTEGER"
+                )
+            if "track_topic" not in existing:
+                connection.execute(
+                    "ALTER TABLE generated_emails ADD COLUMN track_topic TEXT NOT NULL DEFAULT ''"
+                )
 
             session_context_columns = {
                 row[1]
@@ -339,6 +351,9 @@ class SQLiteStore:
                 email.get("title", ""),
                 email.get("email_content", ""),
                 email.get("subject", f"Day {email.get('day', '')} - {email.get('title', '')}"),
+                int(email.get("topic_day")) if email.get("topic_day") is not None else None,
+                int(email.get("track_index")) if email.get("track_index") is not None else None,
+                email.get("track_topic", ""),
             )
             for email in emails
         ]
@@ -346,9 +361,10 @@ class SQLiteStore:
             connection.executemany(
                 """
                 INSERT INTO generated_emails (
-                    session_id, day, title, email_content, subject
+                    session_id, day, title, email_content, subject,
+                    topic_day, track_index, track_topic
                 )
-                VALUES (?, ?, ?, ?, ?)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 rows,
             )
@@ -394,7 +410,8 @@ class SQLiteStore:
         with self._connect() as connection:
             rows = connection.execute(
                 """
-                SELECT id, session_id, day, title, subject, email_content, created_at
+                SELECT id, session_id, day, title, subject, email_content, created_at,
+                       topic_day, track_index, track_topic
                 FROM generated_emails
                 WHERE session_id = ?
                 ORDER BY day ASC
@@ -410,6 +427,9 @@ class SQLiteStore:
                 "subject": r[4],
                 "email_content": r[5],
                 "created_at": r[6],
+                "topic_day": r[7],
+                "track_index": r[8],
+                "track_topic": r[9] or "",
             }
             for r in rows
         ]
@@ -419,7 +439,8 @@ class SQLiteStore:
         with self._connect() as connection:
             row = connection.execute(
                 """
-                SELECT id, session_id, day, title, subject, email_content, created_at
+                SELECT id, session_id, day, title, subject, email_content, created_at,
+                       topic_day, track_index, track_topic
                 FROM generated_emails
                 WHERE session_id = ? AND day = ?
                 """,
@@ -435,6 +456,9 @@ class SQLiteStore:
             "subject": row[4],
             "email_content": row[5],
             "created_at": row[6],
+            "topic_day": row[7],
+            "track_index": row[8],
+            "track_topic": row[9] or "",
         }
 
     def get_latest_session_emails(self) -> list[dict]:

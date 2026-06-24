@@ -24,20 +24,46 @@ class ExtractedTopic(TypedDict, total=False):
 
 class DailyLesson(TypedDict, total=False):
     day: int
+    topic_day: int
+    track_index: int
+    track_topic: str
     title: str
     description: str
     activity: str
+    total_days: int
+    is_final_day: bool
+    previous_day_titles: list[str]
+    source_file_name: str
+
+
+class TopicTrack(TypedDict, total=False):
+    track_index: int
+    track_days: int
+    track_days_rationale: str
+    main_topic: str
+    speaker_name: str
+    presentation_title: str
+    file_name: str
+    daily_lessons: list[DailyLesson]
 
 
 class LearningPlan(TypedDict, total=False):
     theme: str
     selected_learning_topic: str
     daily_lessons: list[DailyLesson]
+    topic_tracks: list[TopicTrack]
+    min_learning_days: int
+    max_learning_days: int
+    track_count: int
+    total_lessons: int
 
 
 class GeneratedEmail(TypedDict, total=False):
     session_id: str
     day: int
+    topic_day: int
+    track_index: int
+    track_topic: str
     title: str
     subject: str
     email_content: str
@@ -65,6 +91,11 @@ class EnrichedLearningPlan(TypedDict, total=False):
     theme: str
     selected_learning_topic: str
     daily_lessons: list[EnrichedLesson]
+    topic_tracks: list[TopicTrack]
+    min_learning_days: int
+    max_learning_days: int
+    track_count: int
+    total_lessons: int
 
 
 def ensure_list_of_dicts(value: Any, field_name: str) -> list[dict[str, Any]]:

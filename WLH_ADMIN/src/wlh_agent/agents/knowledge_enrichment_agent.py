@@ -53,9 +53,10 @@ class KnowledgeEnrichmentAgent(BaseAgent):
         for lesson in lessons:
             day = int(lesson.get("day", 0))
             if transcripts and extracted_topics:
-                file_idx = day - 1
-                if 0 <= file_idx < len(transcripts):
-                    target_transcript = transcripts[file_idx]
+                target_transcript = _resolve_lesson_transcript(
+                    lesson, transcripts, extracted_topics
+                )
+                if target_transcript:
                     chunk, matched = extract_lesson_transcript(
                         lesson, [target_transcript], extracted_topics, chunk_size
                     )
@@ -174,6 +175,32 @@ class KnowledgeEnrichmentAgent(BaseAgent):
                 lesson.get("day"),
                 web_words,
             )
+
+
+def _resolve_lesson_transcript(
+    lesson: dict,
+    transcripts: list[TranscriptRecord],
+    extracted_topics: list[ExtractedTopic],
+) -> TranscriptRecord | None:
+    source_file = lesson.get("source_file_name")
+    if source_file:
+        for transcript in transcripts:
+            if transcript.get("file_name") == source_file:
+                return transcript
+
+    track_index = int(lesson.get("track_index") or 0)
+    if track_index > 0 and track_index - 1 < len(transcripts):
+        return transcripts[track_index - 1]
+
+    topic_file = ""
+    if track_index > 0 and track_index - 1 < len(extracted_topics):
+        topic_file = extracted_topics[track_index - 1].get("file_name", "")
+    if topic_file:
+        for transcript in transcripts:
+            if transcript.get("file_name") == topic_file:
+                return transcript
+
+    return None
 
 
 def _build_prompt(

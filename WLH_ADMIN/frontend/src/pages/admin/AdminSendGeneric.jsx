@@ -1,10 +1,11 @@
 import { useEffect, useState } from 'react';
-import { getAdminSessions, sendGenericEmails, scheduleEmails, getScheduledEmails, deleteScheduledEmail } from '../../api';
+import { getAdminSessions, getEmails, sendGenericEmails, scheduleEmails, getScheduledEmails, deleteScheduledEmail } from '../../api';
 
 
 export default function AdminSendGeneric() {
   const [sessions, setSessions] = useState([]);
   const [selectedId, setSelectedId] = useState('');
+  const [sessionEmails, setSessionEmails] = useState([]);
   const [dayMode, setDayMode] = useState('all');
   const [loading, setLoading] = useState(false);
   const [result, setResult] = useState(null);
@@ -31,6 +32,20 @@ export default function AdminSendGeneric() {
     if (activeTab === 'schedule') loadSchedules();
   }, [activeTab]);
 
+  useEffect(() => {
+    if (!selectedId) {
+      setSessionEmails([]);
+      return;
+    }
+    getEmails(selectedId)
+      .then(emails => setSessionEmails(emails || []))
+      .catch(() => setSessionEmails([]));
+  }, [selectedId]);
+
+  const dayOptions = sessionEmails.length
+    ? [...new Set(sessionEmails.map(e => e.day))].sort((a, b) => a - b)
+    : [];
+
   const loadSchedules = () => {
     setSchedulesLoading(true);
     getScheduledEmails()
@@ -46,6 +61,10 @@ export default function AdminSendGeneric() {
     const dayArg = dayMode === 'all' ? null : parseInt(dayMode);
     try {
       const r = await sendGenericEmails(selectedId, dayArg);
+      if (!r) {
+        setResult({ success: false, error: 'Session expired or request failed. Please log in again.' });
+        return;
+      }
       setResult({ success: (r.sent_count || 0) > 0, data: r });
     } catch (err) {
       setResult({ success: false, error: err.message });
@@ -87,6 +106,12 @@ export default function AdminSendGeneric() {
     return order.filter(d => activeDays.includes(d)).map(d => dayMap[d]).join(', ');
   };
 
+  const sendButtonLabel = loading
+    ? 'Sending…'
+    : dayMode === 'all'
+      ? `Send All ${sessionEmails.length || ''} Email(s) Now`
+      : `Send Day ${dayMode} Email Now`;
+
   const alertClass = result?.success ? 'alert-success' : 'alert-error';
 
   return (
@@ -102,13 +127,15 @@ export default function AdminSendGeneric() {
         {/* Tab Switcher */}
         <div className="tab-switcher">
           <button
+            type="button"
             className={`tab-btn ${activeTab === 'send' ? 'tab-active' : ''}`}
             onClick={() => setActiveTab('send')}
           >
             <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><line x1="22" y1="2" x2="11" y2="13" /><polygon points="22 2 15 22 11 13 2 9 22 2" /></svg>
-            Send Now
+            Manual Send
           </button>
           <button
+            type="button"
             className={`tab-btn ${activeTab === 'schedule' ? 'tab-active' : ''}`}
             onClick={() => setActiveTab('schedule')}
           >
@@ -120,8 +147,73 @@ export default function AdminSendGeneric() {
         {/* ──── Send Now Tab ──── */}
         {activeTab === 'send' && (
           <div className="fade-up">
+            <div className="card flex-col gap-16">
+              {sessions.length === 0 ? (
+                <div className="empty-state">
+                  <p>No sessions with generated emails. Run the pipeline first.</p>
+                </div>
+              ) : (
+              <>
+              <div className="form-group">
+                <label className="form-label">Session</label>
+                <select className="select-input" value={selectedId} onChange={e => setSelectedId(e.target.value)}>
+                  {sessions.map(s => (
+                    <option key={s.session_id} value={s.session_id}>
+                      {s.session_id.slice(0, 16)}… ({s.email_count} emails)
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div className="form-group">
+                <label className="form-label">Which Day(s)?</label>
+                <p className="text-sm text-muted" style={{ marginBottom: 8 }}>
+                  Pick a day below, then use the red <strong>Send</strong> button.
+                </p>
+                <div className="flex gap-8" style={{ flexWrap: 'wrap' }}>
+                  <button
+                    type="button"
+                    className={`btn ${dayMode === 'all' ? 'btn-primary' : 'btn-ghost'}`}
+                    onClick={() => setDayMode('all')}
+                  >
+                    All Days ({sessionEmails.length || '…'})
+                  </button>
+                  {dayOptions.map(d => (
+                    <button
+                      type="button"
+                      key={d}
+                      className={`btn ${dayMode === String(d) ? 'btn-primary' : 'btn-ghost'}`}
+                      onClick={() => setDayMode(String(d))}
+                    >
+                      Day {d}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <button
+                type="button"
+                className="btn btn-primary btn-lg"
+                onClick={handleSend}
+                disabled={loading || !selectedId || sessionEmails.length === 0}
+                style={{ alignSelf: 'flex-start' }}
+              >
+                {sendButtonLabel}
+              </button>
+
+              <div className="alert alert-info">
+                <strong>Who receives these emails?</strong>
+                <ul style={{ margin: '8px 0 0', paddingLeft: 18 }}>
+                  <li>All addresses in <code>recipients.json</code></li>
+                  <li>Corporate inboxes may quarantine mail — check spam/quarantine</li>
+                </ul>
+              </div>
+              </>
+              )}
+            </div>
+
             {result && (
-              <div className={`alert ${alertClass}`}>
+              <div className={`alert ${alertClass}`} style={{ marginTop: 16 }}>
                 {result.success ? (
                   <div>
                     <strong>
@@ -156,46 +248,6 @@ export default function AdminSendGeneric() {
                 )}
               </div>
             )}
-
-            <div className="card flex-col gap-16">
-              <div className="form-group">
-                <label className="form-label">Session</label>
-                <select className="select-input" value={selectedId} onChange={e => setSelectedId(e.target.value)}>
-                  {sessions.map(s => (
-                    <option key={s.session_id} value={s.session_id}>
-                      {s.session_id.slice(0, 16)}… ({s.email_count} emails)
-                    </option>
-                  ))}
-                </select>
-              </div>
-
-              <div className="form-group">
-                <label className="form-label">Which Day(s)?</label>
-                <div className="flex gap-8" style={{ flexWrap: 'wrap' }}>
-                  {['all', '1', '2', '3', '4'].map(d => (
-                    <button
-                      key={d}
-                      className={`btn ${dayMode === d ? 'btn-primary' : 'btn-ghost'}`}
-                      onClick={() => setDayMode(d)}
-                    >
-                      {d === 'all' ? 'All Days' : `Day ${d}`}
-                    </button>
-                  ))}
-                </div>
-              </div>
-
-              <div className="alert alert-info">
-                <strong>Who receives these emails?</strong>
-                <ul style={{ margin: '8px 0 0', paddingLeft: 18 }}>
-                  <li>All addresses in <code>recipients.json</code></li>
-                  <li>Corporate inboxes may quarantine mail — check spam/quarantine</li>
-                </ul>
-              </div>
-
-              <button className="btn btn-success btn-lg" onClick={handleSend} disabled={loading || !selectedId}>
-                {loading ? 'Sending…' : 'Send Emails Now'}
-              </button>
-            </div>
           </div>
         )}
 

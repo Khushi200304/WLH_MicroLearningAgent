@@ -413,7 +413,7 @@ async def fetch_gfg_for_all_lessons(
             day,
             await fetch_gfg_resources(
                 lesson_title=lesson.get("title", ""),
-                main_topic=main_topic,
+                main_topic=lesson.get("track_topic") or main_topic,
                 search_keywords=kw,
                 relevance_min_score=relevance_min_score,
             ),
@@ -441,7 +441,7 @@ async def fetch_ms_learn_for_all_lessons(
             day,
             await fetch_ms_learn_resources(
                 lesson_title=lesson.get("title", ""),
-                main_topic=main_topic,
+                main_topic=lesson.get("track_topic") or main_topic,
                 search_keywords=kw,
                 relevance_min_score=relevance_min_score,
             ),

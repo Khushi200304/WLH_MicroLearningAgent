@@ -50,11 +50,18 @@ class EmailGenerationAgent(BaseAgent):
                     ) from last_exc
 
         result.setdefault("day", lesson.get("day", 0))
+        result.setdefault("topic_day", lesson.get("topic_day", lesson.get("day", 0)))
+        result.setdefault("track_index", lesson.get("track_index"))
+        result.setdefault("track_topic", lesson.get("track_topic", ""))
         result.setdefault("title", lesson.get("title", ""))
-        result.setdefault(
-            "subject",
-            f"Day {lesson.get('day', '')} - {lesson.get('title', '')}",
+        track_topic = lesson.get("track_topic", "")
+        topic_day = lesson.get("topic_day", lesson.get("day", 0))
+        default_subject = (
+            f"{track_topic} — Day {topic_day} - {lesson.get('title', '')}"
+            if track_topic
+            else f"Day {topic_day} - {lesson.get('title', '')}"
         )
+        result.setdefault("subject", default_subject)
 
         email_content = result.get("email_content", "")
         if not isinstance(email_content, str) or not email_content.strip():
@@ -62,8 +69,8 @@ class EmailGenerationAgent(BaseAgent):
 
         # Post-generation validation — raises ValueError to trigger retry upstream
         errors = self._validate_email(
-            day=lesson.get("day", 0),
-            total_days=lesson.get("total_days", self.settings.total_learning_days),
+            day=int(lesson.get("topic_day", lesson.get("day", 0))),
+            total_days=lesson.get("total_days", self.settings.max_learning_days),
             title=lesson.get("title", ""),
             content=email_content,
         )
@@ -82,11 +89,7 @@ class EmailGenerationAgent(BaseAgent):
         results: list[GeneratedEmail] = []
 
         for idx, lesson in enumerate(lessons):
-            next_title = (
-                lessons[idx + 1].get("title")
-                if idx + 1 < len(lessons)
-                else None
-            )
+            next_title = self._next_lesson_in_track(lessons, idx)
             results.append(
                 await self.generate(
                     lesson=lesson,
@@ -95,6 +98,22 @@ class EmailGenerationAgent(BaseAgent):
             )
 
         return results
+
+    @staticmethod
+    def _next_lesson_in_track(lessons: list[dict], current_index: int) -> str | None:
+        current = lessons[current_index]
+        track_index = current.get("track_index")
+        topic_day = int(current.get("topic_day", current.get("day", 0)))
+        total_in_track = int(current.get("total_days", 0))
+
+        if total_in_track and topic_day >= total_in_track:
+            return None
+
+        for lesson in lessons[current_index + 1:]:
+            if track_index is not None and lesson.get("track_index") != track_index:
+                continue
+            return lesson.get("title")
+        return None
 
     # ------------------------------------------------------------------
     # Validation
@@ -206,37 +225,50 @@ class EmailGenerationAgent(BaseAgent):
         lesson: dict,
         next_lesson_title: str | None = None,
     ) -> str:
-        day: int = lesson.get("day", 0)
-        total_days: int = lesson.get("total_days", self.settings.total_learning_days)
-        is_final_day: bool = lesson.get("is_final_day", day == total_days)
+        topic_day: int = int(lesson.get("topic_day", lesson.get("day", 0)))
+        total_days: int = int(lesson.get("total_days", self.settings.max_learning_days))
+        is_final_day: bool = lesson.get("is_final_day", topic_day == total_days)
+        track_topic: str = lesson.get("track_topic", "")
+        previous_titles: list[str] = lesson.get("previous_day_titles") or []
 
-        # Final day: closing section instead of "What Is Next Tomorrow"
         if is_final_day:
             closing_label = "What You Have Accomplished"
             closing_instruction = (
-                "Write 3–4 sentences summarising the full learning journey "
-                "across all days. Mention the key concepts covered: agents, "
-                "hooks, SDD, and how they connect. This is the capstone — "
-                "make it feel like a conclusion, not a teaser."
+                f"Write 3–4 sentences summarising the full {total_days}-day journey "
+                f"on '{track_topic or lesson.get('title', '')}'. "
+                "Mention key concepts covered across all days in THIS topic track only. "
+                "This is the capstone — make it feel like a conclusion, not a teaser."
             )
         else:
             next_topic = (
                 next_lesson_title
                 if next_lesson_title
-                else "the next lesson in this learning journey"
+                else f"Day {topic_day + 1} in the {track_topic or 'learning'} track"
             )
             closing_label = "What Is Next Tomorrow"
             closing_instruction = f"One sentence introducing: {next_topic}"
 
-        # Day 3+ — explicitly reference a previous day's concept
         continuity_rule = ""
-        if day >= 3:
+        if topic_day >= 2:
+            prior = ", ".join(previous_titles) if previous_titles else "the previous day"
             continuity_rule = (
-                "\n- CONTINUITY RULE: Include one sentence that explicitly "
-                "references a concept from a previous day and shows how "
-                "today's lesson builds on it. Example: "
-                "'Building on the agent hooks we explored on Day 2, today "
-                "we apply them to...'"
+                f"\n- CONTINUITY RULE: This is Day {topic_day} of {total_days} "
+                f"in the '{track_topic}' track. The learner has already completed: "
+                f"{prior}. Do NOT re-introduce the topic from scratch. "
+                "Include at least one sentence that explicitly builds on a concept "
+                "from a previous day in this same track."
+            )
+        if topic_day >= 3:
+            continuity_rule += (
+                "\n- Reference and reinforce concepts taught on earlier days "
+                "in this track. Later examples should connect back to prior lessons."
+            )
+
+        isolation_rule = ""
+        if track_topic:
+            isolation_rule = (
+                f"\n- TOPIC ISOLATION: Cover ONLY '{track_topic}'. "
+                "Do not mention, compare, or blend content from any other WLH topic."
             )
 
         # Source content block
@@ -308,26 +340,29 @@ class EmailGenerationAgent(BaseAgent):
                 f'GeeksForGeeks or Microsoft Learn."'
             )
 
-        # Day 5 synthesis rule
         synthesis_rule = ""
         if is_final_day:
             synthesis_rule = (
                 "\n\nFINAL DAY SYNTHESIS RULE:\n"
-                "This is the final day. Do NOT introduce new standalone topics.\n"
-                "The 'What You Will Learn Today' section must explicitly name "
-                "the concepts from Days 1–4 and explain how today connects them.\n"
-                "The Core Concept section must show agents + hooks + SDD "
-                "working together as a unified workflow — not separately.\n"
-                "The Real-world Example must be an end-to-end scenario that "
-                "uses all three threads together.\n"
-                "The Try It Yourself must be a capstone activity that combines "
-                "concepts from at least 3 previous days."
+                f"This is Day {total_days} — the capstone for '{track_topic or lesson.get('title', '')}'.\n"
+                "Do NOT introduce new standalone topics unrelated to this track.\n"
+                f"The 'What You Will Learn Today' section must explicitly name concepts "
+                f"from Days 1–{total_days - 1} in this track and explain how today connects them.\n"
+                "The Try It Yourself must be a capstone activity combining concepts "
+                "from at least 2 previous days in this track."
             )
+
+        subject_line = (
+            f"{track_topic} — Day {topic_day} - {lesson.get('title', '')}"
+            if track_topic
+            else f"Day {topic_day} - {lesson.get('title', '')}"
+        )
 
         return f"""You are creating a micro-learning email for software engineers.
 
-LESSON: Day {day} of {total_days} - {lesson.get("title", "")}
-IS FINAL DAY: {is_final_day}
+LESSON: Day {topic_day} of {total_days} in track "{track_topic or lesson.get('title', '')}" - {lesson.get("title", "")}
+GLOBAL SEQUENCE DAY: {lesson.get("day", topic_day)}
+IS FINAL DAY IN TRACK: {is_final_day}
 
 {source_block}
 {synthesis_rule}
@@ -336,9 +371,9 @@ Return ONLY a single valid JSON object. No markdown. No code fences. No text bef
 
 The JSON must be exactly this shape:
 {{
-  "day": {day},
+  "day": {lesson.get("day", topic_day)},
   "title": "{lesson.get("title", "")}",
-  "subject": "Day {day} - {lesson.get("title", "")}",
+  "subject": "{subject_line}",
   "email_content": "FULL EMAIL TEXT HERE AS A SINGLE STRING"
 }}
 
@@ -351,9 +386,9 @@ CRITICAL JSON RULES:
 
 email_content must contain this exact structure (use \\n for every line break):
 
-Subject: Day {day} - {lesson.get("title", "")}\\n\\n
+Subject: {subject_line}\\n\\n
 What You Will Learn Today\\n
-<2-3 specific sentences drawn from the source content. Name actual concepts, agents, frameworks, or stages — no generic filler.>\\n\\n
+<2-3 specific sentences drawn from the source content. Name actual concepts from THIS topic — no generic filler.>\\n\\n
 Why It Matters\\n
 <Business and engineering relevance specific to this topic.>\\n\\n
 Core Concept\\n
@@ -378,4 +413,4 @@ Content rules:
 - Every section must use vocabulary from the source content — not paraphrased into vague terms.
 - If a PM focus area is provided, the Real-world Example, one Key Takeaway, and Try It Yourself must mention it.
 - Generate exactly 3 key takeaways.
-- Total length: 350–450 words inside email_content.{continuity_rule}"""
+- Total length: 350–450 words inside email_content.{continuity_rule}{isolation_rule}"""

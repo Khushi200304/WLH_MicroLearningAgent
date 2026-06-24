@@ -53,7 +53,15 @@ class Phase3Workflow:
         enriched_plan: EnrichedLearningPlan = {
             "theme": learning_plan.get("theme", ""),
             "selected_learning_topic": learning_plan.get("selected_learning_topic", ""),
-            "total_days": learning_plan.get("total_days", self.settings.total_learning_days),
+            "min_learning_days": learning_plan.get(
+                "min_learning_days", self.settings.min_learning_days
+            ),
+            "max_learning_days": learning_plan.get(
+                "max_learning_days", self.settings.max_learning_days
+            ),
+            "track_count": learning_plan.get("track_count"),
+            "total_lessons": learning_plan.get("total_lessons"),
+            "topic_tracks": learning_plan.get("topic_tracks"),
             "speaker_day_count": learning_plan.get("speaker_day_count"),
             "daily_lessons": enriched_lessons,
         }

@@ -255,7 +255,10 @@ def generate_plan_pipeline(
             
             yield emit(
                 f"Phase 1b done: "
-                f"{len(p1_plan.learning_plan.get('daily_lessons', []))} lessons planned."
+                f"{len(p1_plan.learning_plan.get('topic_tracks', []))} topic track(s), "
+                f"{len(p1_plan.learning_plan.get('daily_lessons', []))} lessons planned "
+                f"({p1_plan.learning_plan.get('min_learning_days', 3)}–"
+                f"{p1_plan.learning_plan.get('max_learning_days', 5)} days per topic)."
             )
 
             yield emit("Phase 3: Enriching lessons with extended web content…")
@@ -401,8 +404,11 @@ def create_schedule(
         raise HTTPException(status_code=400, detail="No emails generated for this session")
 
     # Validate day if specified
-    if body.day is not None and not (1 <= body.day <= 4):
-        raise HTTPException(status_code=400, detail="Day must be between 1 and 4")
+    if body.day is not None:
+        if body.day < 1:
+            raise HTTPException(status_code=400, detail="Day must be a positive integer")
+        if not store.get_email(body.session_id, body.day):
+            raise HTTPException(status_code=404, detail="Email not found for that day")
 
     # Validate days_of_week
     valid_days = {"mon", "tue", "wed", "thu"}

@@ -1,19 +1,36 @@
 import { useEffect, useState } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
-import { getEmail } from '../../api';
+import { getEmail, getEmails } from '../../api';
 
 export default function AdminEmailViewer() {
   const { sessionId, day } = useParams();
   const navigate = useNavigate();
   const [email, setEmail] = useState(null);
+  const [allEmails, setAllEmails] = useState([]);
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
-    getEmail(sessionId, parseInt(day))
-      .then(setEmail)
+    Promise.all([
+      getEmail(sessionId, parseInt(day)),
+      getEmails(sessionId),
+    ])
+      .then(([emailData, emails]) => {
+        setEmail(emailData);
+        setAllEmails(emails || []);
+      })
       .catch(console.error)
       .finally(() => setLoading(false));
   }, [sessionId, day]);
+
+  const currentDay = parseInt(day);
+  const maxDay = allEmails.length
+    ? Math.max(...allEmails.map(e => e.day))
+    : currentDay;
+  const prevEmail = allEmails.find(e => e.day === currentDay - 1);
+  const nextEmail = allEmails.find(e => e.day === currentDay + 1);
+  const dayLabel = email?.track_topic
+    ? `${email.track_topic} — Day ${email.topic_day || email.day}`
+    : `Day ${email?.day}`;
 
   if (loading) {
     return <div className="page-body"><p className="text-muted">Loading email…</p></div>;
@@ -34,7 +51,7 @@ export default function AdminEmailViewer() {
     <div className="fade-up">
       <div className="page-header">
         <div>
-          <h2>Day {email.day} Email</h2>
+          <h2>{dayLabel} Email</h2>
           <p className="page-subtitle">
             Session: <span style={{ fontFamily: 'monospace', fontSize: 12 }}>{sessionId.slice(0, 16)}…</span>
           </p>
@@ -47,7 +64,7 @@ export default function AdminEmailViewer() {
           <div className="email-viewer-header">
             <div className="email-viewer-subject">{email.subject}</div>
             <div className="email-viewer-meta">
-              <span>Day {email.day}</span>
+              <span>{dayLabel}</span>
               <span>{email.title}</span>
               <span>{new Date(email.created_at).toLocaleString('en-IN')}</span>
             </div>
@@ -56,15 +73,15 @@ export default function AdminEmailViewer() {
         </div>
 
         <div className="flex justify-between">
-          {parseInt(day) > 1 && (
-            <button className="btn btn-ghost" onClick={() => navigate(`/admin/emails/${sessionId}/${parseInt(day) - 1}`)}>
-              ← Day {parseInt(day) - 1}
+          {prevEmail && (
+            <button className="btn btn-ghost" onClick={() => navigate(`/admin/emails/${sessionId}/${prevEmail.day}`)}>
+              ← {prevEmail.track_topic ? `${prevEmail.track_topic} Day ${prevEmail.topic_day || prevEmail.day}` : `Day ${prevEmail.day}`}
             </button>
           )}
           <span />
-          {parseInt(day) < 5 && (
-            <button className="btn btn-ghost" onClick={() => navigate(`/admin/emails/${sessionId}/${parseInt(day) + 1}`)}>
-              Day {parseInt(day) + 1} →
+          {nextEmail && (
+            <button className="btn btn-ghost" onClick={() => navigate(`/admin/emails/${sessionId}/${nextEmail.day}`)}>
+              {nextEmail.track_topic ? `${nextEmail.track_topic} Day ${nextEmail.topic_day || nextEmail.day}` : `Day ${nextEmail.day}`} →
             </button>
           )}
         </div>

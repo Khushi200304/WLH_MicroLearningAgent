@@ -63,13 +63,24 @@ export default function AdminEmails() {
                 className="email-row"
                 onClick={() => navigate(`/admin/emails/${selectedId}/${email.day}`)}
               >
-                <div className="email-day-badge">D{email.day}</div>
+                <div className="email-day-badge">
+                  {email.track_topic ? `T${email.track_index || '?'}` : `D${email.day}`}
+                </div>
                 <div className="email-meta">
                   <div className="email-title">{email.title}</div>
                   <div className="email-subject">{email.subject}</div>
+                  {email.track_topic && (
+                    <div className="text-muted" style={{ fontSize: 12, marginTop: 4 }}>
+                      {email.track_topic} — Day {email.topic_day || email.day}
+                    </div>
+                  )}
                 </div>
                 <div className="email-actions">
-                  <span className="badge badge-purple">Day {email.day}</span>
+                  <span className="badge badge-purple">
+                    {email.track_topic
+                      ? `Day ${email.topic_day || email.day}`
+                      : `Day ${email.day}`}
+                  </span>
                   <button
                     className="btn btn-ghost btn-sm"
                     onClick={e => { e.stopPropagation(); navigate(`/admin/emails/${selectedId}/${email.day}`); }}

@@ -189,6 +189,7 @@ class Phase1Workflow:
                         [],
                     )
                 ),
+                "track_count": learning_plan.get("track_count", 1),
                 "focus_area_count": len(
                     focus_areas
                 ),

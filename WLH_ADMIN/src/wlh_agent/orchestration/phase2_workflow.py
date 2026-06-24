@@ -40,11 +40,27 @@ class Phase2Workflow:
             learning_plan.get("daily_lessons", []),
             "daily_lessons",
         )
-        if len(lessons) != self.settings.total_learning_days:
+        expected = int(learning_plan.get("total_lessons") or 0)
+        if expected and len(lessons) != expected:
             raise ValueError(
-                f"Expected {self.settings.total_learning_days} daily lessons, "
+                f"Expected {expected} daily lessons across all topic tracks, "
                 f"got {len(lessons)}."
             )
+        if not lessons:
+            raise ValueError("Learning plan has no daily lessons.")
+        for lesson in lessons:
+            track_len = int(lesson.get("total_days", 0))
+            if not (
+                self.settings.min_learning_days
+                <= track_len
+                <= self.settings.max_learning_days
+            ):
+                raise ValueError(
+                    f"Track '{lesson.get('track_topic', '')}' has invalid length "
+                    f"{track_len}; must be "
+                    f"{self.settings.min_learning_days}–"
+                    f"{self.settings.max_learning_days}."
+                )
 
         self._record("email_generation", "started", {"session_id": session_id})
         generated_emails = await self.email_agent.generate_many(lessons)
