@@ -37,74 +37,59 @@ flowchart TB
     START --> LOGIN{"Who logs in?"}
 
     LOGIN -->|"Admin"| ADM_FLOW
-    LOGIN -->|"PM"| PM_FLOW
 
     subgraph ADM_FLOW["① ADMIN — Build generic content"]
         direction TB
         A1["📄 Upload WLH DOCX<br/><i>/admin/upload</i>"]
-        A2["⚙️ Run AI Pipeline<br/><i>/admin/pipeline</i>"]
-        A3["👀 Preview 5 emails<br/><i>/admin/emails</i>"]
-        A4["📤 Submit for PM review"]
+        A2["⚙️ Extract & Select Topic<br/><i>/admin/pipeline</i>"]
+        A2b["⚙️ Generate Plan & Emails"]
+        A3["👀 Preview emails<br/><i>/admin/emails</i>"]
         A5["📧 Send generic (optional)<br/><i>/admin/send</i>"]
-        A1 --> A2 --> A3 --> A4
+        A1 --> A2 --> A2b --> A3
         A3 --> A5
     end
 
     subgraph AI_PIPE["② SYSTEM — AI pipeline (automatic)"]
         direction LR
-        P1["Phase 1<br/>Parse + Plan"]
+        P1["Phase 1<br/>Plan (3-5 days)"]
         P3["Phase 3<br/>Enrich + Web"]
         P2["Phase 2<br/>Write emails"]
         P1 --> P3 --> P2
     end
 
-    A2 --> AI_PIPE
+    A2b --> AI_PIPE
     AI_PIPE --> A3
 
-    subgraph PM_FLOW["③ PM — Customize for team"]
-        direction TB
-        M1["📋 Open review queue<br/><i>/pm/reviews</i>"]
-        M2["✏️ Edit or Regenerate AI<br/><i>/pm/reviews/…/day</i>"]
-        M3["👥 Add team members<br/><i>/pm/team</i>"]
-        M4["✅ Approve day"]
-        M1 --> M2 --> M3 --> M4
-    end
 
-    A4 --> M1
 
     subgraph SEND_GEN["④a GENERIC send — Admin manual"]
         direction TB
         G1["Load recipients.json"]
-        G2["Exclude PM team rosters"]
         G3["Outlook → generic inboxes"]
-        G1 --> G2 --> G3
+        G1 --> G3
     end
 
     A5 --> G1
 
-    subgraph SEND_TEAM["④b TEAM send — Scheduler automatic"]
+    subgraph SEND_AUTO["④b AUTO send — Scheduler automatic"]
         direction TB
-        S1["Mon–Fri at SCHEDULER_SEND_HOUR"]
-        S2["Weekday → Day 1…5"]
-        S3["Outlook → team_members"]
+        S1["Scheduled Time"]
+        S2["Query Scheduled Emails"]
+        S3["Outlook → Recipients"]
         S1 --> S2 --> S3
     end
-
-    M4 --> S1
 
     classDef start fill:#fff7ed,stroke:#ea580c,stroke-width:3px,color:#9a3412
     classDef admin fill:#eff6ff,stroke:#2563eb,stroke-width:2px,color:#1e3a8a
     classDef pipeline fill:#f5f3ff,stroke:#7c3aed,stroke-width:2px,color:#4c1d95
-    classDef pm fill:#f0fdf4,stroke:#16a34a,stroke-width:2px,color:#14532d
     classDef generic fill:#dbeafe,stroke:#1d4ed8,stroke-width:2px,color:#1e3a8a
-    classDef team fill:#dcfce7,stroke:#15803d,stroke-width:2px,color:#14532d
+    classDef auto fill:#dcfce7,stroke:#15803d,stroke-width:2px,color:#14532d
 
     class START start
-    class A1,A2,A3,A4,A5 admin
+    class A1,A2,A3,A5 admin
     class P1,P3,P2 pipeline
-    class M1,M2,M3,M4 pm
-    class G1,G2,G3 generic
-    class S1,S2,S3 team
+    class G1,G3 generic
+    class S1,S2,S3 auto
 
     linkStyle default stroke:#0f172a,stroke-width:2px
 ```
@@ -113,11 +98,10 @@ flowchart TB
 
 | Step | Role | What happens |
 |:----:|------|--------------|
-| **①** | Admin | Upload transcript → run pipeline → preview emails → submit for PM review |
-| **②** | System | AI builds 5-day plan → enriches with GFG/MS Learn → writes 5 generic emails |
-| **③** | PM | Customize per day → add team roster → approve for weekday auto-send |
-| **④a** | Admin | Manually sends **generic** emails to `recipients.json` (team roster excluded) |
-| **④b** | Scheduler | Automatically sends **PM team** emails Mon–Fri via Outlook |
+| **①** | Admin | Upload transcript → extract & select 1 topic → preview emails |
+| **②** | System | AI builds multi-day plan (3-5 days) → enriches with GFG/MS Learn → writes generic emails |
+| **③** | Admin | Manually sends **generic** emails to `recipients.json` |
+| **④** | Scheduler | Automatically sends scheduled emails via Outlook |
 
 **Phase order:** `1 → 3 → 2` (enrichment runs **before** email writing).
 
@@ -130,8 +114,6 @@ flowchart TB
 flowchart TB
     subgraph USERS["👤 Users"]
         ADMIN["Admin"]
-        PM["PM Team Lead"]
-        TEAM["Team Member"]
         GENERIC["Generic Recipient"]
     end
 
@@ -139,7 +121,6 @@ flowchart TB
         direction TB
         LOGIN_UI["Login.jsx"]
         ADMIN_UI["Admin pages<br/>Dashboard · Upload · Pipeline · Emails · Send"]
-        PM_UI["PM pages<br/>Dashboard · Reviews · Editor · Team"]
         API_JS["api.js — JWT client"]
     end
 
@@ -147,7 +128,6 @@ flowchart TB
         direction TB
         AUTH_R["auth.py"]
         ADMIN_R["routes/admin.py"]
-        PM_R["routes/pm.py"]
         EMAILS_R["routes/emails.py"]
         PIPE["Phase 1 → 3 → 2"]
         SCHED["APScheduler"]
@@ -169,20 +149,17 @@ flowchart TB
     end
 
     ADMIN --> LOGIN_UI
-    PM --> LOGIN_UI
     LOGIN_UI --> API_JS
     ADMIN --> ADMIN_UI --> API_JS
-    PM --> PM_UI --> API_JS
 
-    API_JS --> AUTH_R & ADMIN_R & PM_R & EMAILS_R
+    API_JS --> AUTH_R & ADMIN_R & EMAILS_R
     ADMIN_R --> PIPE
     PIPE --> GROQ & DDGS & JINA
     PIPE --> DB & UP & OUT
-    PM_R --> DB
     SCHED --> OUTLOOK
     ADMIN_R --> OUTLOOK
     OUTLOOK --> OL
-    OL --> TEAM & GENERIC
+    OL --> GENERIC
     OUTLOOK --> REC
     OUTLOOK --> DB
 
@@ -217,7 +194,6 @@ flowchart LR
     ROOT(["/"]) --> LOGIN["/login<br/>Login.jsx"]
 
     LOGIN -->|"admin JWT"| ADM
-    LOGIN -->|"pm JWT"| PMR
 
     subgraph ADM["🔵 Admin shell — AdminSidebar"]
         direction TB
@@ -227,24 +203,12 @@ flowchart LR
         D4["/admin/emails<br/>AdminEmails"]
         D5["/admin/emails/:id/:day<br/>AdminEmailViewer"]
         D6["/admin/send<br/>AdminSendGeneric"]
-        D7["/admin/pms<br/>ManagePMs"]
-    end
-
-    subgraph PMR["🟢 PM shell — PMSidebar"]
-        direction TB
-        P1["/pm/dashboard<br/>PMDashboard"]
-        P2["/pm/reviews<br/>PMReviews"]
-        P3["/pm/reviews/:id<br/>PMReviewSession"]
-        P4["/pm/reviews/:id/:day<br/>PMEmailEditor"]
-        P5["/pm/team<br/>PMTeamMembers"]
     end
 
     classDef admin fill:#eff6ff,stroke:#2563eb,stroke-width:2px
-    classDef pm fill:#f0fdf4,stroke:#16a34a,stroke-width:2px
     classDef shared fill:#fff7ed,stroke:#ea580c,stroke-width:2px
 
-    class D1,D2,D3,D4,D5,D6,D7 admin
-    class P1,P2,P3,P4,P5 pm
+    class D1,D2,D3,D4,D5,D6 admin
     class LOGIN,ROOT shared
 ```
 
@@ -252,10 +216,8 @@ flowchart LR
 
 | Persona | Path through the UI |
 |---------|---------------------|
-| **Admin (first time)** | Login → Upload → Pipeline → Emails → Submit review |
+| **Admin (first time)** | Login → Upload → Pipeline → Emails |
 | **Admin (send blast)** | Login → Send Generic → pick session + day → confirm |
-| **PM (review batch)** | Login → Reviews → pick session → 5-day overview → edit each day |
-| **PM (go live)** | Team Members (add emails) → Email Editor → Approve each day |
 
 ---
 
@@ -282,19 +244,16 @@ sequenceDiagram
 
     alt role = admin
         UI->>User: Navigate /admin/dashboard
-    else role = pm
-        UI->>User: Navigate /pm/dashboard
     end
 ```
 
 | Item | Source |
 |------|--------|
 | Admin credentials | `.env` → `ADMIN_USERNAME`, `ADMIN_PASSWORD` |
-| PM accounts | `.env` → `SEED_PMS` (e.g. `pm1:wlh2024:Team Alpha`) |
 | JWT secret | `.env` → `JWT_SECRET_KEY` |
-| Route guards | `App.jsx` → `AdminLayout` / `PMLayout` |
+| Route guards | `App.jsx` → `AdminLayout` |
 
-Default logins: **`admin` / `wlh2024`** · **`pm1` / `wlh2024`** · **`pm2` / `wlh2024`**
+Default logins: **`admin` / `wlh2024`**
 
 ---
 
@@ -305,17 +264,14 @@ Default logins: **`admin` / `wlh2024`** · **`pm1` / `wlh2024`** · **`pm2` / `w
 ```mermaid
 %%{init: {'theme': 'base', 'themeVariables': {'fontSize': '14px', 'lineColor': '#0f172a', 'primaryColor': '#dbeafe', 'primaryTextColor': '#0f172a', 'primaryBorderColor': '#1e40af', 'clusterBkg': '#f1f5f9', 'clusterBorder': '#334155', 'edgeLabelBackground': '#ffffff'}}}%%
 flowchart LR
-    U["📄 Upload DOCX"] --> R["⚙️ Run Pipeline"]
-    R --> P["👀 Preview 5 emails"]
-    P --> S["📤 Submit for PM review"]
-    S --> V["PMs see batch in queue"]
+    U["📄 Upload DOCX"] --> R["⚙️ Extract & Select Topic"]
+    R --> R2["⚙️ Generate Plan & Emails"]
+    R2 --> P["👀 Preview emails"]
     P --> G["📧 Send generic (optional)"]
 
     style U fill:#eff6ff,stroke:#2563eb,stroke-width:2px
     style R fill:#f5f3ff,stroke:#7c3aed,stroke-width:2px
     style P fill:#eff6ff,stroke:#2563eb,stroke-width:2px
-    style S fill:#eff6ff,stroke:#2563eb,stroke-width:2px
-    style V fill:#f0fdf4,stroke:#16a34a,stroke-width:2px
     style G fill:#dbeafe,stroke:#1d4ed8,stroke-width:2px
 ```
 
@@ -340,18 +296,17 @@ sequenceDiagram
     API-->>Upload: session_id
 
     Admin->>Pipe: Run Pipeline
-    Pipe->>API: POST /api/admin/sessions/{id}/run-pipeline (SSE stream)
-    API->>API: Phase 1 → Phase 3 → Phase 2
+    Pipe->>API: POST /api/admin/sessions/{id}/extract-topics (SSE)
+    API-->>Pipe: Topics extracted
+    Admin->>Pipe: Select 1 Topic
+    Pipe->>API: POST /api/admin/sessions/{id}/generate-plan (SSE)
+    API->>API: Phase 1b → Phase 3 → Phase 2
     API->>Store: save_generated_emails + save_session_context
     API-->>Pipe: Live log events (progress bar)
 
-    Admin->>Emails: Preview Day 1–5
+    Admin->>Emails: Preview emails
     Emails->>API: GET /api/emails?session_id=
-    API-->>Emails: 5 generic emails
-
-    Admin->>API: POST /api/admin/sessions/{id}/submit-review
-    API->>Store: sessions.status = in_review
-    API-->>Admin: PM dashboards now show this batch
+    API-->>Emails: generic emails
 ```
 
 ### 5.3 Admin action reference
@@ -363,15 +318,13 @@ sequenceDiagram
 | Run pipeline | `AdminPipeline.jsx` | `POST /api/admin/sessions/{id}/run-pipeline` | `admin.py` (SSE) |
 | List emails | `AdminEmails.jsx` | `GET /api/emails?session_id=` | `emails.py` |
 | View one email | `AdminEmailViewer.jsx` | `GET /api/emails/{session}/{day}` | `emails.py` |
-| Submit for review | `AdminEmails.jsx` | `POST /api/admin/sessions/{id}/submit-review` | `admin.py` |
-| Manage PMs | `ManagePMs.jsx` | `GET/POST /api/admin/pms` | `admin.py` |
 | Send generic | `AdminSendGeneric.jsx` | `POST /api/admin/emails/send-generic` | `admin.py` |
 
 ---
 
 ## 6. AI agents — how they work
 
-The system has **5 specialized agents** in `src/wlh_agent/agents/`, plus **web scraping** (`web_fetcher.py`) and **PM regeneration** (`pm_email_service.py`). Four agents extend `BaseAgent` and call Groq/Ollama via `agent-framework`.
+The system has **5 specialized agents** in `src/wlh_agent/agents/`, plus **web scraping** (`web_fetcher.py`). Four agents extend `BaseAgent` and call Groq/Ollama via `agent-framework`.
 
 ### 6.0 Agent orchestration map
 
@@ -387,11 +340,11 @@ flowchart TB
         A1 --> A2 --> A3
     end
 
-    A3 --> PLAN["5-day plan + raw_transcript"]
+    A3 --> PLAN["Multi-day plan (3-5 days) + raw_transcript"]
 
     subgraph P3["Phase 3 — Enrich"]
         WEB["web_fetcher.py<br/>DDGS + Jina"]
-        A4["KnowledgeEnrichmentAgent<br/><i>LLM × 5 days</i>"]
+        A4["KnowledgeEnrichmentAgent<br/><i>LLM × N days</i>"]
         PLAN --> WEB
         PLAN --> A4
         WEB --> A4
@@ -400,19 +353,11 @@ flowchart TB
     A4 --> ENR["deep_content + web_context"]
 
     subgraph P2["Phase 2 — Write emails"]
-        A5["EmailGenerationAgent<br/><i>LLM × 5 days</i>"]
+        A5["EmailGenerationAgent<br/><i>LLM × N days</i>"]
         ENR --> A5
     end
 
-    A5 --> GEN["5 generic emails"]
-
-    subgraph PMREGEN["PM Regenerate — optional"]
-        A3B["LearningPlannerAgent<br/><i>only if focus set</i>"]
-        A4B["KnowledgeEnrichmentAgent<br/><i>only if focus set</i>"]
-        A5B["EmailGenerationAgent or<br/>pm_email_service prompt"]
-        GEN --> PMREGEN
-        A3B --> A4B --> A5B
-    end
+    A5 --> GEN["Generic emails"]
 
     classDef noLlm fill:#f1f5f9,stroke:#475569,stroke-width:2px,color:#0f172a
     classDef llm fill:#ede9fe,stroke:#5b21b6,stroke-width:2px,color:#0f172a
@@ -420,7 +365,7 @@ flowchart TB
     classDef output fill:#dcfce7,stroke:#166534,stroke-width:2px,color:#0f172a
 
     class A1 noLlm
-    class A2,A3,A4,A5,A3B,A4B,A5B llm
+    class A2,A3,A4,A5 llm
     class WEB infra
     class PLAN,ENR,GEN output
 
@@ -433,16 +378,15 @@ flowchart TB
 |---|-------|------|-----------|--------------|-------|--------|
 | 1 | **TranscriptProcessingAgent** | `transcript_processing_agent.py` | No | Phase 1, per DOCX | `.docx` paragraphs | `transcript`, `speaker_name`, `file_name` |
 | 2 | **TopicExtractionAgent** | `topic_extraction_agent.py` | Yes | Phase 1, per talk | Transcript (trimmed to 8000 chars) | `main_topic`, `key_subtopics`, `five_line_summary` |
-| 3 | **LearningPlannerAgent** | `learning_planner_agent.py` | Yes | Phase 1; PM regen if focus set | `extracted_topics` + `focus_areas` | 5 `daily_lessons`, `selected_learning_topic`, `theme` |
-| 4 | **KnowledgeEnrichmentAgent** | `knowledge_enrichment_agent.py` | Yes | Phase 3; PM regen if focus set | Plan + `raw_transcript[:8000]` + web pages | `deep_content` (~180 w), `web_context` (50–80 w), `real_resources` |
-| 5 | **EmailGenerationAgent** | `email_generation_agent.py` | Yes | Phase 2; PM regen with focus | Enriched lesson (+ `pm_focus_area` if set) | `subject`, `email_content` (300–400 w) |
+| 3 | **LearningPlannerAgent** | `learning_planner_agent.py` | Yes | Phase 1 | Selected `extracted_topics` | 3-5 `daily_lessons` based on depth, `selected_learning_topic`, `theme` |
+| 4 | **KnowledgeEnrichmentAgent** | `knowledge_enrichment_agent.py` | Yes | Phase 3 | Plan + `raw_transcript[:8000]` + web pages | `deep_content` (~180 w), `web_context` (50–80 w), `real_resources` |
+| 5 | **EmailGenerationAgent** | `email_generation_agent.py` | Yes | Phase 2 | Enriched lesson | `subject`, `email_content` (300–400 w) |
 
 **Supporting modules (not agents):**
 
 | Module | Role |
 |--------|------|
 | `web_fetcher.py` | DDGS search → GFG + MS Learn via Jina (title + main topic queries) |
-| `pm_email_service.py` | PM team email copy, manual save, regenerate (light or heavy path) |
 | `BaseAgent` | LLM provider fallback (`groq` then `ollama` per `.env`) |
 
 ---
@@ -487,12 +431,12 @@ Runs **once per DOCX** in Phase 1.
 
 | Input | Detail |
 |-------|--------|
-| `extracted_topics` | All talks from Phase 1 |
+| `extracted_topics` | Selected talk(s) from Phase 1 |
 | `focus_areas` | Admin: `[]` at pipeline time · PM regen: `[PM focus text]` |
 
 | Output | Detail |
 |--------|--------|
-| `daily_lessons` | Exactly 5 days: title, description, activity |
+| `daily_lessons` | 3 to 5 days (configured): title, description, activity |
 | `selected_learning_topic` | Unifying theme for the week |
 | `theme` | Session theme string |
 
@@ -577,7 +521,7 @@ Your `.env`: `LLM_PROVIDER_ORDER=groq` (Groq only unless you add `ollama`).
 
 ## 7. AI pipeline (Phase 1 → 3 → 2)
 
-**Purpose:** Transform WLH DOCX transcripts into 5 enriched micro-learning emails.
+**Purpose:** Transform WLH DOCX transcripts into multi-day enriched micro-learning emails.
 
 ```mermaid
 %%{init: {'theme': 'base', 'themeVariables': {'fontSize': '14px', 'lineColor': '#0f172a', 'primaryColor': '#dbeafe', 'primaryTextColor': '#0f172a', 'primaryBorderColor': '#1e40af', 'secondaryColor': '#dcfce7', 'secondaryTextColor': '#0f172a', 'secondaryBorderColor': '#166534', 'tertiaryColor': '#ede9fe', 'tertiaryTextColor': '#0f172a', 'tertiaryBorderColor': '#5b21b6', 'clusterBkg': '#f1f5f9', 'clusterBorder': '#334155', 'edgeLabelBackground': '#ffffff', 'nodeTextColor': '#0f172a', 'mainBkg': '#ffffff'}}}%%
@@ -618,12 +562,13 @@ flowchart LR
         direction LR
         TP["TranscriptProcessingAgent<br/>Read DOCX paragraphs"]
         TE["TopicExtractionAgent<br/>LLM: topics + subtopics"]
-        LP["LearningPlannerAgent<br/>LLM: 5-day plan"]
-        TP --> TE --> LP
+        AS(["Admin Selects 1 Topic"])
+        LP["LearningPlannerAgent<br/>LLM: multi-day plan"]
+        TP --> TE --> AS --> LP
     end
 
     DOCX2[".docx files"] --> TP
-    LP --> PLAN2["daily_lessons × 5"]
+    LP --> PLAN2["daily_lessons × N"]
 ```
 
 | Agent | File | Output |
@@ -748,121 +693,11 @@ stateDiagram-v2
 
 ---
 
-## 9. PM workflow
+## 9. Email delivery
 
-Each PM works **independently** on the same admin batch. Changes by `pm1` do not affect `pm2`.
+There is one scheduled send path and one manual send path.
 
-### 9.1 PM journey map
-
-```mermaid
-%%{init: {'theme': 'base', 'themeVariables': {'fontSize': '14px', 'lineColor': '#0f172a', 'primaryColor': '#dbeafe', 'primaryTextColor': '#0f172a', 'primaryBorderColor': '#1e40af', 'clusterBkg': '#f1f5f9', 'clusterBorder': '#334155', 'edgeLabelBackground': '#ffffff'}}}%%
-flowchart TD
-    START(["PM logs in"]) --> Q["Review Queue<br/>PMReviews.jsx"]
-    Q --> SES["5-Day Overview<br/>PMReviewSession.jsx"]
-    SES --> ED["Email Editor<br/>PMEmailEditor.jsx"]
-
-    ED --> CHOICE{"Customize?"}
-    CHOICE -->|"Manual edit"| SAVE["PUT save draft"]
-    CHOICE -->|"Regenerate AI"| REGEN{"Focus area<br/>provided?"}
-    CHOICE -->|"Skip"| TEAM
-
-    REGEN -->|"Empty"| LIGHT["Single AI prompt<br/>pm_email_service.py"]
-    REGEN -->|"Non-empty"| HEAVY["Re-plan + Re-enrich<br/>+ Generate email"]
-
-    LIGHT --> SAVE2["Save pm_team_emails"]
-    HEAVY --> SAVE2
-    SAVE --> TEAM
-    SAVE2 --> TEAM
-
-    TEAM["Add team members<br/>PMTeamMembers.jsx"] --> APP["Approve day"]
-    APP --> SCHED["Scheduler sends on weekday"]
-
-    classDef pm fill:#f0fdf4,stroke:#16a34a,stroke-width:2px
-    classDef decision fill:#fff7ed,stroke:#ea580c,stroke-width:2px
-    classDef heavy fill:#fef3c7,stroke:#d97706,stroke-width:2px
-
-    class START,Q,SES,ED,SAVE,SAVE2,TEAM,APP,SCHED pm
-    class CHOICE,REGEN decision
-    class HEAVY heavy
-    class LIGHT pm
-```
-
-### 9.2 First open — copy generic to team draft
-
-When a PM opens Day N for the first time:
-
-1. System copies the **generic** email into `pm_team_emails` for that PM.
-2. `status = draft`, `focus_area = ""`.
-3. PM edits their **own copy** — admin generic emails stay unchanged.
-
-### 9.3 Regenerate paths
-
-#### Path A — Empty focus area (light)
-
-```mermaid
-%%{init: {'theme': 'base', 'themeVariables': {'fontSize': '14px', 'lineColor': '#0f172a', 'actorBorder': '#334155', 'actorBkg': '#f1f5f9', 'actorTextColor': '#0f172a', 'signalColor': '#0f172a', 'signalTextColor': '#0f172a', 'labelBoxBkgColor': '#dbeafe', 'labelBoxBorderColor': '#1e40af', 'labelTextColor': '#0f172a', 'loopTextColor': '#0f172a', 'noteBorderColor': '#475569', 'noteBkgColor': '#fef9c3'}}}%%
-sequenceDiagram
-    participant PM
-    participant Editor as PMEmailEditor.jsx
-    participant Svc as pm_email_service.py
-    participant Web as web_fetcher.py
-    participant LLM
-
-    PM->>Editor: Regenerate (no focus)
-    Editor->>Svc: POST .../regenerate { focus_area: "" }
-    Svc->>Svc: Load session_context + enriched lesson
-    Svc->>Web: Fresh GFG + MS fetch (title-based)
-    Svc->>LLM: _build_regeneration_prompt()
-    Note over LLM: 70% main lesson topic<br/>transcript[:8000] + deep_content
-    LLM-->>Svc: New email JSON
-    Svc-->>Editor: Updated pm_team_emails (draft)
-```
-
-#### Path B — Non-empty focus area (heavy)
-
-```mermaid
-%%{init: {'theme': 'base', 'themeVariables': {'fontSize': '14px', 'lineColor': '#0f172a', 'actorBorder': '#334155', 'actorBkg': '#f1f5f9', 'actorTextColor': '#0f172a', 'signalColor': '#0f172a', 'signalTextColor': '#0f172a', 'labelBoxBkgColor': '#dbeafe', 'labelBoxBorderColor': '#1e40af', 'labelTextColor': '#0f172a', 'loopTextColor': '#0f172a', 'noteBorderColor': '#475569', 'noteBkgColor': '#fef9c3'}}}%%
-sequenceDiagram
-    participant PM
-    participant Svc as pm_email_service.py
-    participant LP as LearningPlannerAgent
-    participant ENR as KnowledgeEnrichmentAgent
-    participant EG as EmailGenerationAgent
-
-    PM->>Svc: Regenerate { focus_area: "Azure deployment" }
-    Svc->>LP: New 5-day plan with focus_areas
-    LP-->>Svc: Focused learning_plan
-    Svc->>ENR: enrich_all() again
-    ENR-->>Svc: New deep_content per day
-    Svc->>Svc: Attach pm_focus_area + generic_topic_context
-    Svc->>EG: generate(lesson)
-    EG-->>Svc: Team email for this day
-    Svc-->>PM: Save pm_team_emails (draft)
-```
-
-| Regenerate type | Re-runs pipeline? | Web search uses | Transcript used |
-|-----------------|-------------------|-----------------|-----------------|
-| **No focus** | No — single prompt | Lesson title + main topic | `raw_transcript[:8000]` |
-| **With focus** | Yes — plan + enrich + email | Lesson title (not focus text) | Same shared 8000-char slice |
-
-### 9.4 PM action reference
-
-| Action | UI | API |
-|--------|-----|-----|
-| Review queue | `PMReviews.jsx` | `GET /api/pm/reviews` |
-| Session overview | `PMReviewSession.jsx` | `GET /api/pm/reviews/{session}` |
-| Edit / preview | `PMEmailEditor.jsx` | `GET/PUT /api/pm/team-emails/{session}/{day}` |
-| Regenerate AI | `PMEmailEditor.jsx` | `POST .../regenerate` |
-| Approve | `PMEmailEditor.jsx` | `POST .../approve` |
-| Team roster | `PMTeamMembers.jsx` | `GET/POST/DELETE /api/pm/team-members` |
-
----
-
-## 10. Email delivery
-
-Two completely separate send paths.
-
-### 10.1 Overview — who gets what
+### 9.1 Overview — who gets what
 
 ```mermaid
 %%{init: {'theme': 'base', 'themeVariables': {'fontSize': '14px', 'lineColor': '#0f172a', 'primaryColor': '#dbeafe', 'primaryTextColor': '#0f172a', 'primaryBorderColor': '#1e40af', 'clusterBkg': '#f1f5f9', 'clusterBorder': '#334155', 'edgeLabelBackground': '#ffffff'}}}%%
@@ -871,31 +706,20 @@ flowchart TB
         direction TB
         GE["generated_emails<br/>(admin pipeline)"]
         RJ["recipients.json"]
-        EX["Minus all PM team_members"]
         GE --> SEND1["AdminSendGeneric.jsx<br/>manual trigger"]
-        RJ --> EX --> SEND1
+        RJ --> SEND1
         SEND1 --> OUT1["Outlook → generic inboxes"]
-    end
-
-    subgraph TEAM_PATH["📨 PM team email path"]
-        direction TB
-        PTE["pm_team_emails<br/>(PM customized)"]
-        TM["team_members<br/>(per PM roster)"]
-        PTE --> SCHED2["APScheduler<br/>weekdays only"]
-        TM --> SCHED2
-        SCHED2 --> OUT2["Outlook → team inboxes"]
     end
 
     classDef gen fill:#dbeafe,stroke:#1d4ed8,stroke-width:2px
     classDef team fill:#dcfce7,stroke:#15803d,stroke-width:2px
 
     class GE,RJ,EX,SEND1,OUT1 gen
-    class PTE,TM,SCHED2,OUT2 team
 ```
 
-**Rule:** Anyone on a PM `team_members` roster receives the **team version only** — they are excluded from generic blasts.
 
-### 10.2 Plain text → styled HTML
+
+### 9.2 Plain text → styled HTML
 
 Emails are stored as **plain text** with section headings. Before sending, `send_email.py` converts them to HTML.
 
@@ -914,7 +738,7 @@ flowchart LR
 
 Recognized section titles: `What You Will Learn Today`, `Why It Matters`, `Core Concept`, `Real-world Example`, `Key Takeaways`, `Try It Yourself`, `Further Reading`, `What Is Next Tomorrow`.
 
-### 10.3 Scheduler — team emails (automatic)
+### 9.3 Scheduler — automated emails
 
 ```mermaid
 %%{init: {'theme': 'base', 'themeVariables': {'fontSize': '14px', 'lineColor': '#0f172a', 'primaryColor': '#dbeafe', 'primaryTextColor': '#0f172a', 'primaryBorderColor': '#1e40af', 'clusterBkg': '#f1f5f9', 'clusterBorder': '#334155', 'edgeLabelBackground': '#ffffff'}}}%%
@@ -922,9 +746,8 @@ flowchart TD
     CRON["⏰ APScheduler<br/>SCHEDULER_SEND_HOUR IST"] --> WD{"Monday–Friday?"}
     WD -->|No| SKIP["Skip weekend"]
     WD -->|Yes| MAP["Map weekday → Day 1–5"]
-    MAP --> FIND["Find approved pm_team_emails<br/>for today's day"]
-    FIND --> ROSTER["Load team_members per PM"]
-    ROSTER --> SEND["send_email_via_outlook()"]
+    MAP --> FIND["Find scheduled emails<br/>for today's day"]
+    FIND --> SEND["send_email_via_outlook()"]
     SEND --> LOG["send_log + mark sent"]
 
     style CRON fill:#dcfce7,stroke:#15803d,stroke-width:2px
@@ -945,9 +768,9 @@ flowchart TD
 | Outlook dispatch | `send_email.py` → `send_email_via_outlook()` |
 | HTML formatting | `send_email.py` → `_format_email_html()` |
 
-**Requirements:** Backend running on Windows · Outlook signed in · `pywin32` installed · PM approved that day · Team members added.
+**Requirements:** Backend running on Windows · Outlook signed in · `pywin32` installed · Emails generated.
 
-### 10.4 Generic send (manual)
+### 9.4 Generic send (manual)
 
 | Step | Detail |
 |------|--------|
@@ -964,17 +787,13 @@ Current `recipients.json` in this project:
 
 ---
 
-## 11. Data and storage
+## 10. Data and storage
 
 ```mermaid
 %%{init: {'theme': 'base', 'themeVariables': {'fontSize': '14px', 'lineColor': '#0f172a', 'primaryTextColor': '#0f172a'}}}%%
 erDiagram
     sessions ||--o{ generated_emails : contains
     sessions ||--|| session_context : has
-    users ||--o{ pm_team_emails : customizes
-    users ||--o{ team_members : manages
-    pm_team_emails }o--|| sessions : belongs_to
-    team_members }o--|| users : pm_owned
 
     sessions {
         string id PK
@@ -994,19 +813,6 @@ erDiagram
         text raw_transcript
         json extracted_topics
     }
-    pm_team_emails {
-        string session_id FK
-        int day
-        int pm_user_id FK
-        string focus_area
-        string status
-        text email_content
-    }
-    team_members {
-        int pm_user_id FK
-        string name
-        string email
-    }
 ```
 
 | Data | Location | Written by |
@@ -1015,8 +821,6 @@ erDiagram
 | Sessions | SQLite `sessions` | `admin.py` upload + pipeline |
 | Generic emails | SQLite `generated_emails` | `phase2_workflow.py` |
 | Session context | SQLite `session_context` | Pipeline (for PM regen) |
-| PM team emails | SQLite `pm_team_emails` | `pm.py`, `pm_email_service.py` |
-| Team rosters | SQLite `team_members` | `pm.py` |
 | Send history | SQLite `send_log` | `admin.py`, scheduler |
 | Generic recipients | `recipients.json` | Manual edit |
 | JSON artifacts | `output/*.json` | `core/storage.py` |
@@ -1024,7 +828,7 @@ erDiagram
 
 ---
 
-## 12. How to run
+## 11. How to run
 
 ```powershell
 # Terminal 1 — Backend
@@ -1043,7 +847,7 @@ npm run dev
 | http://localhost:5173 | React app |
 | http://localhost:8000/docs | FastAPI Swagger |
 
-**Login:** `admin` / `wlh2024` or `pm1` / `wlh2024`
+**Login:** `admin` / `wlh2024` 
 
 **Note:** Only one WLH project can use ports 8000 + 5173 at a time. Stop other instances before starting this one.
 
@@ -1053,10 +857,9 @@ npm run dev
 
 1. **Admin** uploads DOCX → runs pipeline → previews 5 generic emails → submits for PM review.
 2. **Pipeline** runs Phase 1 (plan) → Phase 3 (enrich + web) → Phase 2 (write emails).
-3. **PM** copies generic per day → edits or regenerates → adds team → approves.
-4. **Scheduler** sends approved team emails Mon–Fri via Outlook HTML.
-5. **Admin** can manually send generic emails to `recipients.json` (team roster excluded).
-6. **Frontend** (`frontend/src/`) drives all workflows through JWT-protected REST + SSE APIs.
+3. **Scheduler** sends automated emails Mon–Fri via Outlook HTML.
+4. **Admin** can manually send generic emails to `recipients.json`.
+5. **Frontend** (`frontend/src/`) drives all workflows through JWT-protected REST + SSE APIs.
 
 ---
 

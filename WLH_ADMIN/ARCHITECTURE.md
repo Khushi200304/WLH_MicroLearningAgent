@@ -12,7 +12,7 @@ Phase-wise architecture, technology stack, code examples, and a file-by-file ref
 4. [Phase 2 — Email Generation](#4-phase-2--email-generation)
 5. [Phase 3 — Knowledge Enrichment](#5-phase-3--knowledge-enrichment)
 6. [Phase 4 — API & Auth Layer](#6-phase-4--api--auth-layer)
-7. [Phase 5 — Admin & PM Dashboards](#7-phase-5--admin--pm-dashboards)
+7. [Phase 5 — Admin Dashboards](#7-phase-5--admin-dashboards)
 8. [Phase 6 — Email Delivery & Scheduler](#6-phase-6--email-delivery--scheduler)
 9. [Database Schema](#9-database-schema)
 10. [File Reference — What Each File Does](#10-file-reference--what-each-file-does)
@@ -23,14 +23,14 @@ Phase-wise architecture, technology stack, code examples, and a file-by-file ref
 
 | Layer | Technology | Purpose |
 |-------|------------|---------|
-| **Frontend** | React 19, Vite 8, React Router 7 | Admin + PM SPAs |
+| **Frontend** | React 19, Vite 8, React Router 7 | Admin SPA |
 | **Backend API** | FastAPI, Uvicorn | REST + SSE pipeline streaming |
-| **Auth** | python-jose (JWT), SHA-256 passwords | Role-based admin / pm access |
+| **Auth** | python-jose (JWT), SHA-256 passwords | Admin access |
 | **AI / LLM** | agent-framework, Groq API, Ollama | Topic extraction, planning, email writing |
 | **Document parsing** | python-docx | WLH transcript extraction |
 | **Web enrichment** | ddgs (DuckDuckGo), httpx, Jina Reader | GFG + MS Learn resource fetch |
-| **Database** | SQLite | Users, sessions, emails, PM customizations |
-| **Scheduling** | APScheduler | Weekday PM team email dispatch |
+| **Database** | SQLite | Users, sessions, emails, schedules |
+| **Scheduling** | APScheduler | Automated scheduled email dispatch |
 | **Email delivery** | pywin32 + Microsoft Outlook COM | Send from local Outlook account |
 | **Config** | python-dotenv | `.env` driven settings |
 
@@ -48,14 +48,12 @@ flowchart TB
     subgraph application [Application Layer - FastAPI]
         AuthR[src/api/auth.py]
         AdminR[src/api/routes/admin.py]
-        PMR[src/api/routes/pm.py]
         EmailsR[src/api/routes/emails.py]
     end
 
     subgraph domain [Domain Layer - wlh_agent]
         Orch[orchestration/ phase1-3]
         Agents[agents/]
-        Services[services/pm_email_service.py]
         Scheduler[scheduler/email_scheduler.py]
     end
 
@@ -78,7 +76,7 @@ flowchart TB
 
 ```
 WLH_microlearning_share/
-├── frontend/                 # React Admin + PM UI
+├── frontend/                 # React Admin UI
 ├── src/
 │   ├── api/                  # FastAPI app + routes
 │   ├── wlh_agent/            # AI agents, workflows, DB
@@ -97,13 +95,14 @@ WLH_microlearning_share/
 
 ## 3. Phase 1 — Core Intelligence
 
-**Goal:** Extract transcripts → topics → 5-day learning plan.
+**Goal:** Extract transcripts → topics → Admin selects 1 topic → multi-day (3-5 days) learning plan.
 
 ```mermaid
 flowchart LR
     DOCX[DOCX files] --> TPA[TranscriptProcessingAgent]
     TPA --> TEA[TopicExtractionAgent]
-    TEA --> LPA[LearningPlannerAgent]
+    TEA --> AdminSelect([Admin Selects 1 Topic])
+    AdminSelect --> LPA[LearningPlannerAgent]
     LPA --> Plan[micro_learning.json]
 ```
 
@@ -115,7 +114,8 @@ flowchart LR
 # Simplified flow
 transcripts = self.transcript_agent.extract_from_folder(docs_dir)
 extracted_topics = await self.topic_agent.extract_many(transcripts)
-learning_plan = await self.planner_agent.generate(extracted_topics, focus_areas)
+# UI/Admin selects 1 topic from extracted_topics
+learning_plan = await self.planner_agent.generate([selected_topic], focus_areas)
 ```
 
 Admin pipeline passes `focus_areas=[]` (no focus at admin stage). CLI `src/main.py` can use interactive focus input.
@@ -126,7 +126,7 @@ Admin pipeline passes `focus_areas=[]` (no focus at admin stage). CLI `src/main.
 |------|-------|----------------|
 | `src/wlh_agent/agents/transcript_processing_agent.py` | `TranscriptProcessingAgent` | Parse DOCX paragraphs, extract speaker |
 | `src/wlh_agent/agents/topic_extraction_agent.py` | `TopicExtractionAgent` | LLM extracts topics per transcript |
-| `src/wlh_agent/agents/learning_planner_agent.py` | `LearningPlannerAgent` | LLM builds exactly 5 `daily_lessons` |
+| `src/wlh_agent/agents/learning_planner_agent.py` | `LearningPlannerAgent` | LLM builds 3-5 `daily_lessons` based on topic depth |
 
 ### LLM access pattern
 
@@ -152,7 +152,7 @@ client = factory.create("groq")  # OpenAI-compatible client
 
 ## 4. Phase 2 — Email Generation
 
-**Goal:** Turn enriched lessons into 5 micro-learning emails; persist to SQLite.
+**Goal:** Turn enriched lessons into micro-learning emails; persist to SQLite.
 
 ```mermaid
 flowchart LR
@@ -232,11 +232,11 @@ ms = await fetch_ms_learn_resources(lesson_title, main_topic)
 - LLM produces `deep_content` + `web_context`
 - Fallback: `_build_web_context_fallback()` synthesizes web_context from fetched excerpts if LLM returns empty
 
-### Session context persistence (for PM regeneration)
+### Session context persistence
 
 **File:** `src/wlh_agent/db/sqlite_store.py` → `save_session_context()`
 
-Called after pipeline in `src/api/routes/admin.py` — stores enriched plan + transcript for PM AI regenerate without re-running pipeline.
+Called after pipeline in `src/api/routes/admin.py` — stores enriched plan + transcript.
 
 ---
 
@@ -248,12 +248,9 @@ flowchart TB
     Main --> Routers[Route modules]
     Routers --> Auth[src/api/routes/auth.py]
     Routers --> Admin[src/api/routes/admin.py]
-    Routers --> PM[src/api/routes/pm.py]
     Routers --> Emails[src/api/routes/emails.py]
     Auth --> JWT[src/api/auth.py]
     Admin --> SQLite
-    PM --> PMService[pm_email_service.py]
-    PM --> SQLite
 ```
 
 ### App entry
@@ -269,7 +266,6 @@ async def lifespan(app: FastAPI):
     stop_scheduler()
 
 app.include_router(admin_router)  # prefix /api/admin
-app.include_router(pm_router)       # prefix /api/pm
 ```
 
 ### Auth
@@ -287,7 +283,6 @@ def create_access_token(user: dict) -> str:
     return jwt.encode(payload, SECRET_KEY, algorithm=ALGORITHM)
 
 require_admin = require_role("admin")
-require_pm = require_role("pm")
 ```
 
 ### Key API routes
@@ -295,8 +290,7 @@ require_pm = require_role("pm")
 | Prefix | File | Endpoints |
 |--------|------|-----------|
 | `/api/auth` | `src/api/routes/auth.py` | login, me |
-| `/api/admin` | `src/api/routes/admin.py` | upload, pipeline SSE, submit-review, pms, send-generic |
-| `/api/pm` | `src/api/routes/pm.py` | reviews, team-emails CRUD, regenerate, approve, team-members |
+| `/api/admin` | `src/api/routes/admin.py` | upload, pipeline SSE, generic send |
 | `/api/emails` | `src/api/routes/emails.py` | list/view generic emails |
 | `/api/sessions` | `src/api/routes/sessions.py` | session history |
 
@@ -308,7 +302,7 @@ Reads from `.env`: LLM keys, paths, scheduler hour/timezone, uploads dir.
 
 ---
 
-## 7. Phase 5 — Admin & PM Dashboards
+## 7. Phase 5 — Admin Dashboards
 
 ```mermaid
 flowchart TB
@@ -318,18 +312,9 @@ flowchart TB
         AP[AdminPipeline]
         AE[AdminEmails]
         AS[AdminSendGeneric]
-        MP[ManagePMs]
-    end
-
-    subgraph pm [PM Routes - App.jsx]
-        PD[PMDashboard]
-        PR[PMReviews]
-        PE[PMEmailEditor]
-        PT[PMTeamMembers]
     end
 
     Login[Login.jsx] -->|role admin| admin
-    Login -->|role pm| pm
 ```
 
 ### Frontend routing
@@ -337,7 +322,6 @@ flowchart TB
 **File:** `frontend/src/App.jsx`
 
 - `AdminLayout` — guards `wlh_role === 'admin'`
-- `PMLayout` — guards `wlh_role === 'pm'`
 
 ### API client
 
@@ -350,7 +334,6 @@ Central `fetch` wrapper with JWT Bearer token; functions for every backend endpo
 | File | Role |
 |------|------|
 | `frontend/src/components/AdminSidebar.jsx` | Admin navigation |
-| `frontend/src/components/PMSidebar.jsx` | PM navigation |
 
 ---
 
@@ -363,43 +346,19 @@ sequenceDiagram
     participant Outlook as send_email.py
     participant User as Recipient inbox
 
-    Sched->>DB: get_approved_team_emails_for_day(today)
-    Sched->>DB: list_team_members(pm_user_id)
-    loop each team member
-        Sched->>Outlook: send_email_via_outlook(team_email, [email])
-        Outlook->>User: Email from your Outlook account
-        Sched->>DB: log_send + mark_pm_team_email_sent
+    Sched->>DB: get_scheduled_emails_for_time()
+    loop each email
+        Sched->>Outlook: send_email_via_smtp(email_data, recipients)
+        Outlook->>User: Email sent via SMTP
+        Sched->>DB: log_send
     end
 ```
 
-### Outlook integration
+### SMTP/Outlook integration
 
 **File:** `src/send_email.py`
 
-```python
-def send_email_via_outlook(email_data: dict, recipients: list[str]) -> None:
-    outlook = win32com.client.Dispatch("Outlook.Application")
-    mail = outlook.CreateItem(0)
-    mail.To = ";".join(recipients)
-    mail.Subject = email_data.get("subject", ...)
-    mail.Body = email_data.get("email_content", "")
-    mail.Send()  # Sends from signed-in Outlook profile on this machine
-```
-
-### PM email customization service
-
-**File:** `src/wlh_agent/services/pm_email_service.py`
-
-```python
-async def regenerate_day(session_id, day, pm_user_id, focus_area):
-    ctx = store.get_session_context(session_id)
-    lesson = enriched_plan lesson for day
-    # Main topic primary, focus area secondary
-    generated = await self._generate_with_focus(
-        lesson, raw_transcript, focus_area, ...
-    )
-    return store.upsert_pm_team_email(...)
-```
+Handles sending emails via SMTP settings or Outlook COM object integration.
 
 ---
 
@@ -419,7 +378,6 @@ erDiagram
         int id PK
         string username
         string role
-        string team_name
     }
     sessions {
         string session_id PK
@@ -437,20 +395,6 @@ erDiagram
         string session_id PK
         text enriched_plan_json
         text raw_transcript
-    }
-    team_members {
-        int id PK
-        int pm_user_id FK
-        string name
-        string email
-    }
-    pm_team_emails {
-        int id PK
-        string session_id
-        int day
-        int pm_user_id FK
-        string status
-        text email_content
     }
     send_log {
         int id PK
@@ -485,11 +429,10 @@ erDiagram
 | File | Purpose |
 |------|---------|
 | `src/api/main.py` | FastAPI app, CORS, router registration, scheduler lifespan |
-| `src/api/auth.py` | JWT, password hash, user seeding, `require_admin` / `require_pm` |
+| `src/api/auth.py` | JWT, password hash, user seeding |
 | `src/api/routes/auth.py` | `POST /api/auth/login`, `GET /api/auth/me` |
-| `src/api/routes/admin.py` | Upload, pipeline SSE, submit-review, PM CRUD, generic send |
-| `src/api/routes/pm.py` | PM reviews, team email edit/regenerate/approve, team members |
-| `src/api/routes/emails.py` | List/view generic emails (admin + pm read) |
+| `src/api/routes/admin.py` | Upload, pipeline SSE, generic send |
+| `src/api/routes/emails.py` | List/view generic emails |
 | `src/api/routes/sessions.py` | List pipeline sessions |
 | `src/api/routes/pipeline.py` | Legacy pipeline route (superseded by admin route) |
 
@@ -515,8 +458,7 @@ erDiagram
 | `src/wlh_agent/core/events.py` | Workflow event logging hooks |
 | `src/wlh_agent/core/observability.py` | Logging configuration |
 | `src/wlh_agent/db/sqlite_store.py` | All SQLite tables and repository methods |
-| `src/wlh_agent/services/pm_email_service.py` | PM manual save + AI regeneration logic |
-| `src/wlh_agent/scheduler/email_scheduler.py` | APScheduler weekday PM team send job |
+| `src/wlh_agent/scheduler/email_scheduler.py` | APScheduler email send job |
 
 ### `frontend/` — React UI
 
@@ -533,15 +475,9 @@ erDiagram
 | `frontend/src/pages/admin/AdminDashboard.jsx` | Admin home, session list |
 | `frontend/src/pages/admin/TranscriptUpload.jsx` | DOCX upload |
 | `frontend/src/pages/admin/AdminPipeline.jsx` | Run pipeline with SSE logs |
-| `frontend/src/pages/admin/AdminEmails.jsx` | Email list + submit for review |
+| `frontend/src/pages/admin/AdminEmails.jsx` | Email list |
 | `frontend/src/pages/admin/AdminEmailViewer.jsx` | Full generic email preview |
 | `frontend/src/pages/admin/AdminSendGeneric.jsx` | Manual generic send |
-| `frontend/src/pages/admin/ManagePMs.jsx` | Create PM accounts |
-| `frontend/src/pages/pm/PMDashboard.jsx` | PM home + review summary |
-| `frontend/src/pages/pm/PMReviews.jsx` | Review queue |
-| `frontend/src/pages/pm/PMReviewSession.jsx` | 5-day status overview |
-| `frontend/src/pages/pm/PMEmailEditor.jsx` | Edit, preview, regenerate, approve |
-| `frontend/src/pages/pm/PMTeamMembers.jsx` | Team roster management |
 
 ### Legacy frontend (not wired in App.jsx)
 
@@ -563,8 +499,7 @@ erDiagram
 | **Agent pattern** | `src/wlh_agent/agents/` | One agent per AI task |
 | **Workflow orchestration** | `src/wlh_agent/orchestration/` | Multi-agent pipelines |
 | **Repository pattern** | `src/wlh_agent/db/sqlite_store.py` | All DB access centralized |
-| **Service layer** | `src/wlh_agent/services/pm_email_service.py` | PM business logic separate from routes |
-| **JWT role-based access** | `src/api/auth.py` | `require_admin`, `require_pm` |
+| **JWT role-based access** | `src/api/auth.py` | `require_admin` |
 | **SSE streaming** | `src/api/routes/admin.py` | Pipeline progress to UI |
 | **Scheduled jobs** | `src/wlh_agent/scheduler/` | APScheduler cron on weekdays |
 | **OpenAI-compatible LLM abstraction** | `src/wlh_agent/core/llm_clients.py` | Swap Groq / Ollama via `.env` |
@@ -604,7 +539,6 @@ sequenceDiagram
 | `UPLOADS_DIR` | `config.py` | Transcript upload folder |
 | `OUTPUT_DIR` | `config.py` | JSON artifacts |
 | `ADMIN_USERNAME/PASSWORD` | `auth.py` | Admin seed |
-| `SEED_PMS` | `auth.py` | PM account seed |
 | `SCHEDULER_SEND_HOUR` | `config.py`, `email_scheduler.py` | Weekday send hour |
 | `SCHEDULER_TIMEZONE` | `config.py`, `email_scheduler.py` | e.g. Asia/Kolkata |
 
