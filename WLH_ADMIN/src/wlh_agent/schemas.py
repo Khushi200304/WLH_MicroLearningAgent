@@ -104,3 +104,31 @@ def ensure_list_of_dicts(value: Any, field_name: str) -> list[dict[str, Any]]:
     if not all(isinstance(item, dict) for item in value):
         raise ValueError(f"{field_name} must contain only objects.")
     return value
+
+
+def coerce_list_of_dicts(value: Any, field_name: str) -> list[dict[str, Any]]:
+    """Normalize LLM output: accept dict items or coerce bare strings to dicts."""
+    if not isinstance(value, list):
+        return []
+    result: list[dict[str, Any]] = []
+    for item in value:
+        if isinstance(item, dict):
+            result.append(item)
+        elif isinstance(item, str) and item.strip():
+            text = item.strip()
+            if field_name == "demos":
+                result.append({
+                    "title": text,
+                    "what_was_shown": "",
+                    "outcome": "",
+                })
+            elif field_name == "key_subtopics":
+                result.append({
+                    "title": text,
+                    "description": "",
+                    "key_concepts": [],
+                    "specific_details": [],
+                })
+            else:
+                result.append({"title": text})
+    return result

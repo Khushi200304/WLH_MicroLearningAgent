@@ -26,8 +26,10 @@ _SECTION_TITLES = (
     "Real-world Example",
     "Key Takeaways",
     "Try It Yourself",
+    "Test Yourself",
     "Further Reading",
     "What Is Next Tomorrow",
+    "What You Have Accomplished",
 )
 
 _SECTION_ACCENTS = {
@@ -37,12 +39,40 @@ _SECTION_ACCENTS = {
     "Real-world Example": "#0891b2",
     "Key Takeaways": "#059669",
     "Try It Yourself": "#d97706",
+    "Test Yourself": "#9333ea",
     "Further Reading": "#4f46e5",
     "What Is Next Tomorrow": "#1e3a5f",
+    "What You Have Accomplished": "#1e3a5f",
 }
 
 _URL_RE = re.compile(r"https?://[^\s<>\"']+")
 _READING_LINE_RE = re.compile(r"^-\s*(.+?)\s*[—\-]\s*(https?://\S+)\s*$")
+_MCQ_OPTION_RE = re.compile(r"^([ABCD])[\.\)]\s*(.+)$")
+_MCQ_ANSWER_LINE_RE = re.compile(r"^(\d+)\.\s*(.+)$")
+_MCQ_ANSWER_INLINE_RE = re.compile(r"^Answer:\s*(.+)$", re.IGNORECASE)
+
+
+def _split_quiz_and_answers(quiz_text: str) -> tuple[str, str]:
+    match = re.search(
+        r"(?:^|\n)(Answers?(?:\s+Key)?):\s*\n",
+        quiz_text,
+        re.IGNORECASE,
+    )
+    if match:
+        return quiz_text[: match.start()].strip(), quiz_text[match.end() :].strip()
+    return quiz_text.strip(), ""
+
+
+def _parse_answer_key(answers_text: str) -> dict[str, str]:
+    answer_map: dict[str, str] = {}
+    for raw_line in answers_text.splitlines():
+        line = raw_line.strip()
+        if not line:
+            continue
+        match = _MCQ_ANSWER_LINE_RE.match(line)
+        if match:
+            answer_map[match.group(1)] = match.group(2).strip()
+    return answer_map
 
 
 def load_recipients() -> list[str]:
@@ -141,6 +171,118 @@ def _parse_email_sections(content: str) -> list[dict]:
     return sections
 
 
+def _parse_mcq_blocks(quiz_text: str) -> list[dict]:
+    """Parse Test Yourself plain text into structured MCQ blocks."""
+    text = quiz_text.replace("\r\n", "\n").replace("\r", "\n").strip()
+    if not text:
+        return []
+
+    questions_text, answers_text = _split_quiz_and_answers(text)
+    answer_map = _parse_answer_key(answers_text)
+
+    blocks = re.split(r"\n(?=\d+\.)", questions_text)
+    mcqs: list[dict] = []
+
+    for block in blocks:
+        block = block.strip()
+        if not block:
+            continue
+
+        match = re.match(r"^(\d+)\.\s*(.*)$", block, re.DOTALL)
+        if not match:
+            continue
+
+        number = match.group(1)
+        lines = [ln.strip() for ln in match.group(2).split("\n") if ln.strip()]
+        question_parts: list[str] = []
+        options: list[dict] = []
+        answer = answer_map.get(number, "")
+
+        for line in lines:
+            opt_match = _MCQ_OPTION_RE.match(line)
+            if opt_match:
+                options.append({"letter": opt_match.group(1), "text": opt_match.group(2)})
+                continue
+
+            ans_match = _MCQ_ANSWER_INLINE_RE.match(line)
+            if ans_match:
+                if not answer:
+                    answer = ans_match.group(1).strip()
+                continue
+
+            if not options and not answer:
+                question_parts.append(line)
+
+        question = " ".join(question_parts).strip()
+        if question or options:
+            mcqs.append(
+                {
+                    "number": number,
+                    "question": question,
+                    "options": options,
+                    "answer": answer,
+                }
+            )
+
+    return mcqs
+
+
+def _render_mcq_block(mcq: dict, accent: str) -> str:
+    """Render one MCQ question and options (answers rendered separately at end)."""
+    options_html = "".join(
+        '<tr><td style="padding:2px 0 2px 14px;font-size:14px;line-height:1.5;color:#475569;">'
+        f'<span style="font-weight:600;color:{accent};">{escape(opt["letter"])})</span> '
+        f"{_linkify(opt['text'])}"
+        "</td></tr>"
+        for opt in mcq.get("options", [])
+    )
+
+    question = mcq.get("question", "")
+    number = mcq.get("number", "")
+
+    return (
+        '<table role="presentation" width="100%" cellpadding="0" cellspacing="0" '
+        'style="margin-bottom:16px;">'
+        "<tr><td>"
+        f'<p style="margin:0 0 8px;font-size:15px;line-height:1.55;font-weight:600;color:#1e293b;">'
+        f"{escape(number)}. {_linkify(question)}"
+        "</p>"
+        f'<table role="presentation" width="100%" cellpadding="0" cellspacing="0">'
+        f"{options_html}"
+        "</table></td></tr></table>"
+    )
+
+
+def _render_answer_key(mcqs: list[dict], accent: str) -> str:
+    """Render grouped answers at the bottom of the quiz section."""
+    answers = [(mcq["number"], mcq["answer"]) for mcq in mcqs if mcq.get("answer")]
+    if not answers:
+        return ""
+
+    rows = "".join(
+        '<p style="margin:0 0 6px;font-size:11px;line-height:1.45;color:#6b7280;">'
+        f'<span style="font-weight:600;color:#059669;">{escape(number)}.</span> '
+        f"{_linkify(answer)}"
+        "</p>"
+        for number, answer in answers
+    )
+
+    return (
+        '<div style="margin-top:4px;padding-top:14px;border-top:1px dashed #e9d5ff;">'
+        f'<p style="margin:0 0 10px;font-size:12px;font-weight:700;letter-spacing:0.4px;'
+        f'text-transform:uppercase;color:{accent};">Answers</p>'
+        f"{rows}"
+        "</div>"
+    )
+
+
+def _quiz_section_text(section: dict) -> str:
+    """Join parsed section lines back into quiz body text."""
+    parts = list(section.get("paragraphs", []))
+    parts.extend(section.get("bullets", []))
+    return "\n".join(parts)
+
+
 def _render_reading_item(item: str) -> str:
     match = _READING_LINE_RE.match(f"- {item}" if not item.startswith("- ") else item)
     if match:
@@ -192,15 +334,42 @@ def _render_section_block(section: dict) -> str:
             "</td></tr></table></td></tr>"
         )
 
-    if title == "What Is Next Tomorrow":
+    if title == "Test Yourself":
+        quiz_text = _quiz_section_text(section)
+        mcqs = _parse_mcq_blocks(quiz_text)
+
+        if mcqs:
+            blocks = "".join(_render_mcq_block(mcq, accent) for mcq in mcqs)
+            blocks += _render_answer_key(mcqs, accent)
+        else:
+            body = quiz_text or " ".join(section.get("paragraphs", []))
+            blocks = (
+                f'<p style="margin:0;font-size:14px;line-height:1.65;color:#334155;">'
+                f"{_linkify(body)}</p>"
+            )
+
+        return (
+            '<tr><td style="padding:0 28px 22px;">'
+            f'{_section_heading(title, accent)}'
+            f'<table role="presentation" width="100%" cellpadding="0" cellspacing="0" '
+            f'style="background:#faf5ff;border:1px solid #e9d5ff;border-left:4px solid {accent};'
+            f'border-radius:8px;"><tr><td style="padding:16px 18px;">'
+            f'<p style="margin:0 0 14px;font-size:13px;color:#6b21a8;">'
+            f"Quick check — answer all questions, then scroll to the answers at the end.</p>"
+            f"{blocks}"
+            "</td></tr></table></td></tr>"
+        )
+
+    if title in ("What Is Next Tomorrow", "What You Have Accomplished"):
         body = " ".join(paragraphs) or " ".join(bullets)
+        label = "Coming Up Next" if title == "What Is Next Tomorrow" else "Track Complete"
         return (
             '<tr><td style="padding:0 28px 28px;">'
             '<table role="presentation" width="100%" cellpadding="0" cellspacing="0" '
             'style="background:#1e3a5f;border-radius:10px;">'
             '<tr><td style="padding:20px 22px;">'
             '<p style="margin:0 0 6px;font-size:11px;font-weight:700;letter-spacing:1.2px;'
-            'text-transform:uppercase;color:#93c5fd;">Coming Up Next</p>'
+            f'text-transform:uppercase;color:#93c5fd;">{label}</p>'
             f'<p style="margin:0;font-size:16px;line-height:1.55;color:#ffffff;font-weight:600;">'
             f"{_linkify(body)}</p>"
             "</td></tr></table></td></tr>"

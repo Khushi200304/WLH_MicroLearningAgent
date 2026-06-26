@@ -15,6 +15,7 @@ class EmailGenerationAgent(BaseAgent):
         "You are an expert micro-learning content creator for software engineers. "
         "Generate concise, engaging, and practical learning emails. "
         "The email should feel like a curated learning digest, not a textbook article. "
+        "Test Yourself sections use multiple-choice questions (A–D) with all answers grouped in an Answers block at the end. "
         "Return only valid JSON. "
         "Do not wrap the response in markdown. "
         "Escape all newlines inside JSON string values."
@@ -26,15 +27,19 @@ class EmailGenerationAgent(BaseAgent):
         next_lesson_title: str | None = None,
     ) -> GeneratedEmail:
         last_exc: Exception | None = None
-        result = None
+        validation_feedback = ""
 
-        for attempt in range(1, 3):
-            response = await self.run_prompt(
-                self._build_prompt(lesson, next_lesson_title)
-            )
+        for attempt in range(1, 4):
+            prompt = self._build_prompt(lesson, next_lesson_title)
+            if validation_feedback:
+                prompt += (
+                    "\n\nPRIOR ATTEMPT FAILED VALIDATION — fix ALL of these:\n"
+                    + validation_feedback
+                )
+
+            response = await self.run_prompt(prompt)
             try:
                 result = loads_model_json(response.text)
-                break
             except ValueError as exc:
                 last_exc = exc
                 self.logger.warning(
@@ -43,45 +48,61 @@ class EmailGenerationAgent(BaseAgent):
                     lesson.get("day"),
                     exc,
                 )
-                if attempt == 2:
+                if attempt == 3:
                     raise ValueError(
                         f"email_generation_agent could not produce valid JSON "
-                        f"for day={lesson.get('day')} after 2 attempts"
+                        f"for day={lesson.get('day')} after 3 attempts"
                     ) from last_exc
+                continue
 
-        result.setdefault("day", lesson.get("day", 0))
-        result.setdefault("topic_day", lesson.get("topic_day", lesson.get("day", 0)))
-        result.setdefault("track_index", lesson.get("track_index"))
-        result.setdefault("track_topic", lesson.get("track_topic", ""))
-        result.setdefault("title", lesson.get("title", ""))
-        track_topic = lesson.get("track_topic", "")
-        topic_day = lesson.get("topic_day", lesson.get("day", 0))
-        default_subject = (
-            f"{track_topic} — Day {topic_day} - {lesson.get('title', '')}"
-            if track_topic
-            else f"Day {topic_day} - {lesson.get('title', '')}"
-        )
-        result.setdefault("subject", default_subject)
-
-        email_content = result.get("email_content", "")
-        if not isinstance(email_content, str) or not email_content.strip():
-            raise ValueError("email_content must be a non-empty string.")
-
-        # Post-generation validation — raises ValueError to trigger retry upstream
-        errors = self._validate_email(
-            day=int(lesson.get("topic_day", lesson.get("day", 0))),
-            total_days=lesson.get("total_days", self.settings.max_learning_days),
-            title=lesson.get("title", ""),
-            content=email_content,
-            has_real_resources=bool(lesson.get("real_resources")),
-        )
-        if errors:
-            raise ValueError(
-                f"Day {lesson.get('day')} email failed validation: "
-                + " | ".join(errors)
+            result.setdefault("day", lesson.get("day", 0))
+            result.setdefault("topic_day", lesson.get("topic_day", lesson.get("day", 0)))
+            result.setdefault("track_index", lesson.get("track_index"))
+            result.setdefault("track_topic", lesson.get("track_topic", ""))
+            result.setdefault("title", lesson.get("title", ""))
+            track_topic = lesson.get("track_topic", "")
+            topic_day = lesson.get("topic_day", lesson.get("day", 0))
+            default_subject = (
+                f"{track_topic} — Day {topic_day} - {lesson.get('title', '')}"
+                if track_topic
+                else f"Day {topic_day} - {lesson.get('title', '')}"
             )
+            result.setdefault("subject", default_subject)
 
-        return result
+            email_content = result.get("email_content", "")
+            if not isinstance(email_content, str) or not email_content.strip():
+                validation_feedback = "email_content must be a non-empty string."
+                if attempt == 3:
+                    raise ValueError(validation_feedback)
+                continue
+
+            errors = self._validate_email(
+                day=int(lesson.get("topic_day", lesson.get("day", 0))),
+                total_days=lesson.get("total_days", self.settings.max_learning_days),
+                title=lesson.get("title", ""),
+                content=email_content,
+                has_real_resources=bool(lesson.get("real_resources")),
+            )
+            if errors:
+                validation_feedback = " | ".join(errors)
+                self.logger.warning(
+                    "Validation failed on attempt %d for day=%s: %s",
+                    attempt,
+                    lesson.get("day"),
+                    validation_feedback,
+                )
+                if attempt == 3:
+                    raise ValueError(
+                        f"Day {lesson.get('day')} email failed validation: "
+                        + validation_feedback
+                    )
+                continue
+
+            return result
+
+        raise ValueError(
+            f"email_generation_agent failed for day={lesson.get('day')}"
+        )
 
     async def generate_many(
         self,
@@ -121,6 +142,39 @@ class EmailGenerationAgent(BaseAgent):
     # ------------------------------------------------------------------
 
     @staticmethod
+    def _split_quiz_and_answers(quiz_body: str) -> tuple[str, str]:
+        match = re.search(
+            r"(?:^|\n)(Answers?(?:\s+Key)?):\s*\n",
+            quiz_body,
+            re.IGNORECASE,
+        )
+        if match:
+            return quiz_body[: match.start()].strip(), quiz_body[match.end() :].strip()
+        return quiz_body.strip(), ""
+
+    @staticmethod
+    def _count_mcq_questions(quiz_body: str) -> int:
+        """Count MCQ question blocks (numbered question + A–D options)."""
+        questions_text, _ = EmailGenerationAgent._split_quiz_and_answers(quiz_body)
+        blocks = re.split(r"(?:^|\n)(?=\d+\.)", questions_text.strip())
+        count = 0
+        for block in blocks:
+            if not block.strip():
+                continue
+            options = len(re.findall(r"^[ABCD][\.\)]", block, re.MULTILINE))
+            if options >= 3:
+                count += 1
+        return count
+
+    @staticmethod
+    def _count_mcq_answers(quiz_body: str) -> int:
+        """Count answer lines in Answers section (or inline Answer: fallback)."""
+        _, answers_text = EmailGenerationAgent._split_quiz_and_answers(quiz_body)
+        if answers_text:
+            return len(re.findall(r"^\d+\.\s+", answers_text, re.MULTILINE))
+        return len(re.findall(r"^Answer:\s*", quiz_body, re.MULTILINE | re.IGNORECASE))
+
+    @staticmethod
     def _validate_email(
         day: int,
         total_days: int,
@@ -147,7 +201,7 @@ class EmailGenerationAgent(BaseAgent):
 
         # 3. Try It Yourself must have numbered steps OR a code block
         try_it_match = re.search(
-            r"Try It Yourself\s*\n(.*?)(?:\n\n|\Z)",
+            r"Try It Yourself\s*\n(.*?)(?:\n\nTest Yourself|\n\nFurther Reading|\Z)",
             content,
             re.DOTALL,
         )
@@ -162,7 +216,35 @@ class EmailGenerationAgent(BaseAgent):
                     "a code/command snippet, or at least 20 words."
                 )
 
-        # 4. Further Reading must not tell the user to search Google/Wikipedia
+        # 4. Test Yourself must have MCQ quiz questions with answers
+        if "Test Yourself" not in content:
+            errors.append("Missing 'Test Yourself' MCQ quiz section.")
+        else:
+            quiz_match = re.search(
+                r"Test Yourself\s*\n(.*?)(?:\n\nFurther Reading|\n\nWhat Is Next|\n\nWhat You Have|\Z)",
+                content,
+                re.DOTALL,
+            )
+            if quiz_match:
+                quiz_body = quiz_match.group(1)
+                question_count = EmailGenerationAgent._count_mcq_questions(quiz_body)
+                answer_count = EmailGenerationAgent._count_mcq_answers(quiz_body)
+                if question_count < 2:
+                    errors.append(
+                        "Test Yourself must include at least 2 MCQs. Each MCQ needs "
+                        "a numbered question and four options (A–D)."
+                    )
+                elif answer_count < 2:
+                    errors.append(
+                        "Test Yourself must end with an Answers: section listing "
+                        "at least 2 numbered answers (e.g. 1. B) explanation)."
+                    )
+                elif answer_count < question_count:
+                    errors.append(
+                        "Answers section must include one numbered answer for each MCQ."
+                    )
+
+        # 5. Further Reading must not tell the user to search Google/Wikipedia
         #    (only flag when real_resources were available — checked via URL presence)
         if has_real_resources:
             further_match = re.search(
@@ -178,7 +260,7 @@ class EmailGenerationAgent(BaseAgent):
                         "providing a real URL."
                     )
 
-        # 5. Title keywords must appear in the body
+        # 6. Title keywords must appear in the body
         #    Strips common filler words and checks at least one key term is present
         stop_words = {
             "and", "of", "the", "in", "a", "an", "to", "for",
@@ -200,7 +282,7 @@ class EmailGenerationAgent(BaseAgent):
                 "Title and body must cover the same topic."
             )
 
-        # 6. No cross-day repetition check (word overlap > 60% in intro paragraph)
+        # 7. No cross-day repetition check (word overlap > 60% in intro paragraph)
         #    This is a soft guard — flagged only when intro is near-identical
         intro_match = re.search(
             r"What You Will Learn Today\s*\n(.*?)(?:\n\n|\Z)",
@@ -404,6 +486,21 @@ Key Takeaways\\n
 - <Specific takeaway 3>\\n\\n
 Try It Yourself\\n
 <Numbered steps (at least 2) OR a command/code snippet. Must be specific enough that the reader knows exactly what to open, create, run, or configure. Minimum 25 words.>\\n\\n
+Test Yourself\\n
+<MCQ quiz with EXACTLY 3 questions first, then ALL answers grouped at the end. Format:\\n
+1. <question ending with ?>\\n
+A) <option>\\n
+B) <option>\\n
+C) <option>\\n
+D) <option>\\n\\n
+2. <question?>\\n
+A) ...\\nB) ...\\nC) ...\\nD) ...\\n\\n
+3. <question?>\\n
+A) ...\\nB) ...\\nC) ...\\nD) ...\\n\\n
+Answers:\\n
+1. <letter>) <short explanation>\\n
+2. <letter>) <short explanation>\\n
+3. <letter>) <short explanation>>\\n\\n
 Further Reading\\n
 {reading_instruction}\\n\\n
 {closing_label}\\n
@@ -415,5 +512,8 @@ Content rules:
 - Do not write generic filler. If source content says hooks fire at session_start, say that.
 - Every section must use vocabulary from the source content — not paraphrased into vague terms.
 - If a PM focus area is provided, the Real-world Example, one Key Takeaway, and Try It Yourself must mention it.
-- Generate exactly 3 key takeaways.
-- Total length: 350–450 words inside email_content.{continuity_rule}{isolation_rule}"""
+- Test Yourself MCQs must cover distinct concepts from Core Concept and Key Takeaways — not repeat the title verbatim.
+- Each MCQ must have exactly 4 plausible options (A–D); only one correct answer.
+- Generate exactly 3 key takeaways and exactly 3 MCQ questions.
+- Put ALL answers only in the Answers: block at the end — not under individual questions.
+- Total length: 450–550 words inside email_content.{continuity_rule}{isolation_rule}"""

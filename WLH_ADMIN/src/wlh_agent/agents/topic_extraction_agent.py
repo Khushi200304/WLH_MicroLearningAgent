@@ -3,7 +3,7 @@ import json
 
 from wlh_agent.agents.base import BaseAgent
 from wlh_agent.core.json_parser import loads_model_json
-from wlh_agent.schemas import ExtractedTopic, TranscriptRecord, ensure_list_of_dicts
+from wlh_agent.schemas import ExtractedTopic, TranscriptRecord, coerce_list_of_dicts
 
 
 class TopicExtractionAgent(BaseAgent):
@@ -62,9 +62,11 @@ class TopicExtractionAgent(BaseAgent):
             
             merged_result["named_entities"].extend(result.get("named_entities", []))
             merged_result["quantified_results"].extend(result.get("quantified_results", []))
-            merged_result["demos"].extend(ensure_list_of_dicts(result.get("demos", []), "demos"))
+            merged_result["demos"].extend(coerce_list_of_dicts(result.get("demos", []), "demos"))
             merged_result["best_practices"].extend(result.get("best_practices", []))
-            merged_result["key_subtopics"].extend(ensure_list_of_dicts(result.get("key_subtopics", []), "key_subtopics"))
+            merged_result["key_subtopics"].extend(
+                coerce_list_of_dicts(result.get("key_subtopics", []), "key_subtopics")
+            )
 
         # Deduplicate
         merged_result["named_entities"] = list(dict.fromkeys(merged_result["named_entities"]))
