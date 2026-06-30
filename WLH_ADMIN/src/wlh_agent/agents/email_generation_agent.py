@@ -76,6 +76,11 @@ class EmailGenerationAgent(BaseAgent):
                     raise ValueError(validation_feedback)
                 continue
 
+            real_resources = lesson.get("real_resources") or []
+            if real_resources:
+                email_content = self._ensure_further_reading(email_content, real_resources)
+                result["email_content"] = email_content
+
             errors = self._validate_email(
                 day=int(lesson.get("topic_day", lesson.get("day", 0))),
                 total_days=lesson.get("total_days", self.settings.max_learning_days),
@@ -175,6 +180,36 @@ class EmailGenerationAgent(BaseAgent):
         return len(re.findall(r"^Answer:\s*", quiz_body, re.MULTILINE | re.IGNORECASE))
 
     @staticmethod
+    def _ensure_further_reading(content: str, real_resources: list[dict]) -> str:
+        """Replace Further Reading with verified URLs from enrichment (LLM often omits them)."""
+        lines: list[str] = []
+        for resource in real_resources:
+            url = (resource.get("url") or "").strip()
+            if not url:
+                continue
+            title = (resource.get("title") or "Resource").strip()
+            lines.append(f"- {title} — {url}")
+
+        if not lines:
+            return content
+
+        new_section = "Further Reading\n" + "\n".join(lines)
+        match = re.search(
+            r"Further Reading\s*\n.*?(?=\n\n(?:What Is Next Tomorrow|What You Have Accomplished)|\Z)",
+            content,
+            re.DOTALL,
+        )
+        if match:
+            return content[: match.start()] + new_section + content[match.end() :]
+
+        for label in ("What Is Next Tomorrow", "What You Have Accomplished"):
+            idx = content.find(label)
+            if idx != -1:
+                return content[:idx] + new_section + "\n\n" + content[idx:]
+
+        return content.rstrip() + "\n\n" + new_section
+
+    @staticmethod
     def _validate_email(
         day: int,
         total_days: int,
@@ -244,21 +279,21 @@ class EmailGenerationAgent(BaseAgent):
                         "Answers section must include one numbered answer for each MCQ."
                     )
 
-        # 5. Further Reading must not tell the user to search Google/Wikipedia
-        #    (only flag when real_resources were available — checked via URL presence)
+        # 5. Further Reading must include real URLs when enrichment provided them
         if has_real_resources:
             further_match = re.search(
-                r"Further Reading\s*\n(.*?)(?:\n\n|\Z)",
+                r"Further Reading\s*\n(.*?)(?:\n\n(?:What Is Next Tomorrow|What You Have Accomplished)|\Z)",
                 content,
                 re.DOTALL,
             )
             if further_match:
-                further_body = further_match.group(1).lower()
-                if re.search(r"search for|google|wikipedia", further_body):
+                further_body = further_match.group(1)
+                if not re.search(r"https?://", further_body):
                     errors.append(
-                        "Further Reading instructs user to search instead of "
-                        "providing a real URL."
+                        "Further Reading must list verified URLs from enrichment resources."
                     )
+            else:
+                errors.append("Missing 'Further Reading' section.")
 
         # 6. Title keywords must appear in the body
         #    Strips common filler words and checks at least one key term is present
@@ -415,8 +450,9 @@ class EmailGenerationAgent(BaseAgent):
                 if r.get("url")
             )
             reading_instruction = (
-                "Use ONLY these verified links. Do not invent any others:\n"
+                "Use ONLY these verified links (copy each line exactly as shown):\n"
                 + resource_lines
+                + "\nDo NOT tell the reader to search Google or Wikipedia."
             )
         else:
             reading_instruction = (

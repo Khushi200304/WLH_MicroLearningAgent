@@ -29,13 +29,13 @@ def _store() -> SQLiteStore:
 
 class SendGenericRequest(BaseModel):
     session_id: str
-    day: Optional[int] = None
+    day: Optional[int] = None  # topic_day across all tracks (not global sequence day)
 
 
 class ScheduleEmailRequest(BaseModel):
     session_id: str
-    day: Optional[int] = None
-    days_of_week: str = "mon,tue,wed,thu"
+    day: Optional[int] = None  # topic_day; null = auto-map weekday to topic day 1–4
+    days_of_week: str = "mon,tue,wed,thu,fri"
     send_time: str = "09:00"
 
 
@@ -335,10 +335,12 @@ def send_generic_emails(
     store = _store()
     emails_to_send: list[dict] = []
     if body.day is not None:
-        email = store.get_email(body.session_id, body.day)
-        if not email:
-            raise HTTPException(status_code=404, detail="Email not found")
-        emails_to_send = [email]
+        emails_to_send = store.get_emails_by_topic_day(body.session_id, body.day)
+        if not emails_to_send:
+            raise HTTPException(
+                status_code=404,
+                detail=f"No emails found for learning day {body.day} across tracks",
+            )
     else:
         emails_to_send = store.get_emails_by_session(body.session_id)
         if not emails_to_send:
@@ -354,9 +356,21 @@ def send_generic_emails(
                     recipient_email=recipient,
                     send_type="generic",
                 )
-                sent.append({"day": email["day"], "recipient": recipient, "subject": email.get("subject", "")})
+                sent.append({
+                    "day": email["day"],
+                    "topic_day": email.get("topic_day"),
+                    "track_topic": email.get("track_topic", ""),
+                    "recipient": recipient,
+                    "subject": email.get("subject", ""),
+                })
             except Exception as exc:
-                errors.append({"day": email["day"], "recipient": recipient, "error": str(exc)})
+                errors.append({
+                    "day": email["day"],
+                    "topic_day": email.get("topic_day"),
+                    "track_topic": email.get("track_topic", ""),
+                    "recipient": recipient,
+                    "error": str(exc),
+                })
                 store.log_send(
                     recipient_email=recipient,
                     send_type="generic",
@@ -403,15 +417,18 @@ def create_schedule(
     if store.count_generated_emails(body.session_id) == 0:
         raise HTTPException(status_code=400, detail="No emails generated for this session")
 
-    # Validate day if specified
+    # Validate day if specified (topic_day across all tracks)
     if body.day is not None:
         if body.day < 1:
             raise HTTPException(status_code=400, detail="Day must be a positive integer")
-        if not store.get_email(body.session_id, body.day):
-            raise HTTPException(status_code=404, detail="Email not found for that day")
+        if not store.get_emails_by_topic_day(body.session_id, body.day):
+            raise HTTPException(
+                status_code=404,
+                detail=f"No emails found for learning day {body.day} across tracks",
+            )
 
     # Validate days_of_week
-    valid_days = {"mon", "tue", "wed", "thu"}
+    valid_days = {"mon", "tue", "wed", "thu", "fri"}
     requested_days = {d.strip().lower() for d in body.days_of_week.split(",") if d.strip()}
     if not requested_days or not requested_days.issubset(valid_days):
         raise HTTPException(

@@ -1,14 +1,6 @@
 import { useEffect, useState } from 'react';
 import { getAdminSessions, getEmails, sendGenericEmails, scheduleEmails, getScheduledEmails, deleteScheduledEmail } from '../../api';
 
-const ALL_DAYS_SHORT = ['mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun'];
-const ALL_DAYS_FULL = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'];
-
-function getDynamicDaysText(count) {
-  if (!count) return 'Monday through Thursday';
-  if (count === 1) return 'Monday';
-  return `Monday through ${ALL_DAYS_FULL[Math.min(count, 7) - 1]}`;
-}
 
 export default function AdminSendGeneric() {
   const [sessions, setSessions] = useState([]);
@@ -50,9 +42,14 @@ export default function AdminSendGeneric() {
       .catch(() => setSessionEmails([]));
   }, [selectedId]);
 
+  const topicDayOf = (email) => email.topic_day ?? email.day;
+
   const dayOptions = sessionEmails.length
-    ? [...new Set(sessionEmails.map(e => e.day))].sort((a, b) => a - b)
+    ? [...new Set(sessionEmails.map(topicDayOf))].sort((a, b) => a - b)
     : [];
+
+  const countForTopicDay = (d) =>
+    sessionEmails.filter((e) => topicDayOf(e) === d).length;
 
   const loadSchedules = () => {
     setSchedulesLoading(true);
@@ -87,9 +84,7 @@ export default function AdminSendGeneric() {
     setScheduleLoading(true);
     setScheduleResult(null);
     try {
-      const daysCount = dayOptions.length || 4;
-      const daysStr = ALL_DAYS_SHORT.slice(0, Math.min(daysCount, 7)).join(',');
-      await scheduleEmails(selectedId, null, daysStr, scheduleTime);
+      await scheduleEmails(selectedId, null, 'mon,tue,wed,thu,fri', scheduleTime);
       setScheduleResult({ success: true, message: 'Email schedule created successfully!' });
       loadSchedules();
     } catch (err) {
@@ -110,16 +105,17 @@ export default function AdminSendGeneric() {
 
   const formatDays = (daysStr) => {
     if (!daysStr) return '';
-    const dayMap = { mon: 'Mon', tue: 'Tue', wed: 'Wed', thu: 'Thu', fri: 'Fri', sat: 'Sat', sun: 'Sun' };
+    const dayMap = { mon: 'Mon', tue: 'Tue', wed: 'Wed', thu: 'Thu', fri: 'Fri' };
     const activeDays = daysStr.split(',').map(d => d.trim());
-    return ALL_DAYS_SHORT.filter(d => activeDays.includes(d)).map(d => dayMap[d]).join(', ');
+    const order = ['mon', 'tue', 'wed', 'thu', 'fri'];
+    return order.filter(d => activeDays.includes(d)).map(d => dayMap[d]).join(', ');
   };
 
   const sendButtonLabel = loading
     ? 'Sending…'
     : dayMode === 'all'
       ? `Send All ${sessionEmails.length || ''} Email(s) Now`
-      : `Send Day ${dayMode} Email Now`;
+      : `Send Day ${dayMode} — ${countForTopicDay(parseInt(dayMode, 10))} email(s) across all tracks`;
 
   const alertClass = result?.success ? 'alert-success' : 'alert-error';
 
@@ -177,7 +173,8 @@ export default function AdminSendGeneric() {
               <div className="form-group">
                 <label className="form-label">Which Day(s)?</label>
                 <p className="text-sm text-muted" style={{ marginBottom: 8 }}>
-                  Pick a day below, then use the red <strong>Send</strong> button.
+                  Each day sends <strong>all topic tracks</strong> for that learning day
+                  (e.g. Day 1 sends every topic&apos;s Day 1 email).
                 </p>
                 <div className="flex gap-8" style={{ flexWrap: 'wrap' }}>
                   <button
@@ -194,7 +191,7 @@ export default function AdminSendGeneric() {
                       className={`btn ${dayMode === String(d) ? 'btn-primary' : 'btn-ghost'}`}
                       onClick={() => setDayMode(String(d))}
                     >
-                      Day {d}
+                      Day {d} ({countForTopicDay(d)})
                     </button>
                   ))}
                 </div>
@@ -245,7 +242,8 @@ export default function AdminSendGeneric() {
                         <ul style={{ margin: '4px 0 0', paddingLeft: 18 }}>
                           {result.data.errors.map((err, idx) => (
                             <li key={idx}>
-                              Day {err.day} → {err.recipient}: {err.error}
+                              {err.track_topic ? `${err.track_topic} — ` : ''}
+                              Day {err.topic_day ?? err.day} → {err.recipient}: {err.error}
                             </li>
                           ))}
                         </ul>
@@ -310,7 +308,7 @@ export default function AdminSendGeneric() {
               <div className="alert alert-info">
                 <strong>How scheduling works</strong>
                 <ul style={{ margin: '8px 0 0', paddingLeft: 18 }}>
-                  <li>Emails are automatically distributed sequentially across {getDynamicDaysText(dayOptions.length)}</li>
+                  <li>Mon → all tracks&apos; Day 1, Tue → Day 2, Wed → Day 3, Thu → Day 4, Fri → Day 5</li>
                   <li>Recipients are loaded from <code>recipients.json</code></li>
                   <li>Timezone: <strong>Asia/Kolkata (IST)</strong></li>
                 </ul>
@@ -350,7 +348,7 @@ export default function AdminSendGeneric() {
                         </div>
                         <div className="schedule-card-info">
                           <p className="text-sm font-bold">
-                            {sch.day ? `Day ${sch.day}` : 'All Days (sequential)'}
+                            {sch.day ? `Day ${sch.day} (all tracks)` : 'All Days (sequential by topic day)'}
                           </p>
                           <p className="text-xs text-muted">
                             Session: {sch.session_id.slice(0, 12)}… · {formatDays(sch.days_of_week)}

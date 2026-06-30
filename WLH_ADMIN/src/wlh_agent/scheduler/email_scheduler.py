@@ -13,7 +13,7 @@ logger = logging.getLogger(__name__)
 _scheduler: BackgroundScheduler | None = None
 
 DAY_NAMES = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"]
-DAY_NUMBER_MAP = {"mon": 1, "tue": 2, "wed": 3, "thu": 4}
+DAY_NUMBER_MAP = {"mon": 1, "tue": 2, "wed": 3, "thu": 4, "fri": 5}
 
 
 def _current_day_name() -> str | None:
@@ -67,19 +67,18 @@ def send_scheduled_emails(settings: Settings | None = None) -> dict:
             continue
 
         session_id = schedule["session_id"]
-        email_day = schedule.get("day")
+        topic_day = schedule.get("day")
+        weekday_topic_day: int | None = None
 
-        # Determine which emails to send
-        if email_day is not None:
-            # Send specific day's email
-            email = store.get_email(session_id, email_day)
-            emails_to_send = [email] if email else []
+        # Determine which emails to send (topic_day across all tracks)
+        if topic_day is not None:
+            emails_to_send = store.get_emails_by_topic_day(session_id, topic_day)
         else:
-            # "All days" mode: map current weekday to email day number
-            weekday_day_number = DAY_NUMBER_MAP.get(day_name)
-            if weekday_day_number:
-                email = store.get_email(session_id, weekday_day_number)
-                emails_to_send = [email] if email else []
+            weekday_topic_day = DAY_NUMBER_MAP.get(day_name)
+            if weekday_topic_day:
+                emails_to_send = store.get_emails_by_topic_day(
+                    session_id, weekday_topic_day
+                )
             else:
                 emails_to_send = []
 
@@ -104,7 +103,9 @@ def send_scheduled_emails(settings: Settings | None = None) -> dict:
             results.append({
                 "schedule_id": schedule["id"],
                 "session_id": session_id,
+                "topic_day": email_data.get("topic_day") or topic_day or weekday_topic_day,
                 "day": email_data.get("day"),
+                "track_topic": email_data.get("track_topic", ""),
                 "recipients_count": len(recipients),
             })
 
@@ -136,7 +137,7 @@ def start_scheduler(settings: Settings | None = None) -> BackgroundScheduler:
         send_scheduled_emails,
         CronTrigger(
             minute="*",
-            day_of_week="mon-thu",
+            day_of_week="mon-fri",
         ),
         kwargs={"settings": settings},
         id="scheduled_generic_email_send",

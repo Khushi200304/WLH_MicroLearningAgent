@@ -434,6 +434,36 @@ class SQLiteStore:
             for r in rows
         ]
 
+    def get_emails_by_topic_day(self, session_id: str, topic_day: int) -> list[dict]:
+        """Return all emails for a learning day across every topic track."""
+        self.initialize()
+        with self._connect() as connection:
+            rows = connection.execute(
+                """
+                SELECT id, session_id, day, title, subject, email_content, created_at,
+                       topic_day, track_index, track_topic
+                FROM generated_emails
+                WHERE session_id = ? AND COALESCE(topic_day, day) = ?
+                ORDER BY track_index ASC, day ASC
+                """,
+                (session_id, topic_day),
+            ).fetchall()
+        return [
+            {
+                "id": r[0],
+                "session_id": r[1],
+                "day": r[2],
+                "title": r[3],
+                "subject": r[4],
+                "email_content": r[5],
+                "created_at": r[6],
+                "topic_day": r[7],
+                "track_index": r[8],
+                "track_topic": r[9] or "",
+            }
+            for r in rows
+        ]
+
     def get_email(self, session_id: str, day: int) -> dict | None:
         self.initialize()
         with self._connect() as connection:
