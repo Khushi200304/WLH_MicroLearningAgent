@@ -1,0 +1,42 @@
+[
+  {
+    "id": "01_intro",
+    "screen": "Login page",
+    "text": "Hi everyone. In this demo, I'll walk you through WLH Admin — MAQ Software's micro-learning platform. After a Weekly Learning Hour session, engineers often receive long transcripts and slide decks that few people read end to end. WLH Admin turns that material into short daily learning emails with concepts, hands-on steps, quizzes, and reading links. Let me log in and show you the full workflow."
+  },
+  {
+    "id": "02_dashboard",
+    "screen": "Dashboard",
+    "text": "This is the Dashboard. Every upload creates a session — one batch of files and all emails generated from it. You can see past sessions here and pick up where you left off, or start something new from Upload."
+  },
+  {
+    "id": "03_upload",
+    "screen": "Upload",
+    "text": "On the Upload page, we add the raw session material. We support Word transcripts in docx format, and optional PowerPoint slides in pptx format. The transcript is the main source. Slides help the AI find relevant context later. I'll select our files and upload them. Once upload completes, the session is ready for the AI pipeline."
+  },
+  {
+    "id": "04_pipeline_extract",
+    "screen": "Pipeline — Extract Topics",
+    "text": "The Pipeline page is where the AI work begins. First, Extract Topics. The system reads the Word file, processes slides, and uses AI to identify main topics, subtopics, key concepts, demos, and tools mentioned in the talk. Long transcripts are handled in chunks so nothing important is missed. Here are the extracted topics. As admin, I choose which topics should become email courses. I'll keep the selected topics and move to generation."
+  },
+  {
+    "id": "05_pipeline_generate",
+    "screen": "Pipeline — Generate",
+    "text": "When I click Generate, the pipeline runs automatically. The Learning Planner creates a separate three-to-five-day track for each topic. Topics are never mixed together. Then Knowledge Enrichment adds a relevant transcript excerpt, trusted web content from sources like GeeksForGeeks and Microsoft Learn, and the most relevant slides from the deck. Finally, the Email Generation agent writes each learner email with a fixed structure and validates the output. You can follow progress in real time. When it finishes, all emails are saved and ready to review."
+  },
+  {
+    "id": "06_emails",
+    "screen": "Emails preview",
+    "text": "On the Emails page, we preview what learners will receive. Each email includes: What You Will Learn Today, Why It Matters, Core Concept, a Real-world Example, Key Takeaways, Try It Yourself steps, a Test Yourself quiz with three multiple-choice questions, Further Reading links, and What's Next for the following day. Quiz answers are grouped at the end so they work cleanly in Gmail and Outlook."
+  },
+  {
+    "id": "07_send",
+    "screen": "Send Generic",
+    "text": "On Send Generic, we deliver emails to the recipient list. An important detail: Send Day One sends Day One for every topic track, not just one email. So if there are two topics, learners receive two Day One emails on that send. We can send a single day to test, send all emails at once, or schedule automatic delivery Monday through Friday. Monday maps to Day One, Tuesday to Day Two, and so on, up to Day Five on Friday."
+  },
+  {
+    "id": "08_closing",
+    "screen": "Dashboard or done state",
+    "text": "That's WLH Admin in action. Upload a session, extract topics, generate structured micro-learning emails, review them, and send or schedule delivery. It turns a one-hour learning session into a multi-day course that engineers can absorb in small daily steps. Thanks for watching."
+  }
+]

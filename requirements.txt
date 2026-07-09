@@ -1,0 +1,15 @@
+groq
+python-docx
+python-pptx
+python-dotenv
+agent-framework
+httpx>=0.27.0
+ddgs>=9.0.0
+duckduckgo-search>=6.0.0
+fastapi
+uvicorn[standard]
+python-jose[cryptography]
+passlib[bcrypt]
+python-multipart
+apscheduler
+chromadb
